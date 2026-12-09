@@ -8,7 +8,10 @@ import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.Box;
+import javax.swing.plaf.basic.BasicButtonUI;
 import java.awt.BorderLayout;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
 
@@ -41,15 +44,13 @@ public class HomePanel extends JPanel {
         subtitle.setForeground(UiTheme.PALE_TEXT);
         copy.add(title);
         copy.add(subtitle);
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 12));
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 8));
         actions.setOpaque(false);
         JButton admin = UiSupport.button("Admin Login");
-        admin.setBackground(UiTheme.ACCENT);
-        admin.setForeground(UiTheme.DARK_GREEN);
+        styleHomeAction(admin, UiTheme.ACCENT);
         admin.addActionListener(event -> frame.showLogin(User.Role.ADMIN));
         JButton farmer = UiSupport.button("Farmer Login");
-        farmer.setBackground(UiTheme.WHITE);
-        farmer.setForeground(UiTheme.DARK_GREEN);
+        styleHomeAction(farmer, UiTheme.WHITE);
         farmer.addActionListener(event -> frame.showLogin(User.Role.FARMER));
         actions.add(admin);
         actions.add(farmer);
@@ -83,9 +84,28 @@ public class HomePanel extends JPanel {
         ratesTitle.setForeground(UiTheme.DARK_GREEN);
         rates.add(ratesTitle, BorderLayout.NORTH);
         rates.add(UiSupport.scroll(UiSupport.table(ratesModel)), BorderLayout.CENTER);
-        content.add(intro, BorderLayout.NORTH);
-        content.add(rates, BorderLayout.CENTER);
+
+        JPanel sections = new JPanel();
+        sections.setLayout(new javax.swing.BoxLayout(sections, javax.swing.BoxLayout.Y_AXIS));
+        sections.setOpaque(false);
+        intro.setAlignmentX(LEFT_ALIGNMENT);
+        rates.setAlignmentX(LEFT_ALIGNMENT);
+        sections.add(intro);
+        sections.add(Box.createVerticalStrut(18));
+        sections.add(rates);
+        sections.add(Box.createVerticalGlue());
+        content.add(sections, BorderLayout.NORTH);
         return content;
+    }
+
+    private void styleHomeAction(JButton button, java.awt.Color background) {
+        button.setUI(new BasicButtonUI());
+        button.setBackground(background);
+        button.setForeground(UiTheme.DARK_GREEN);
+        button.setOpaque(true);
+        button.setContentAreaFilled(true);
+        button.setBorderPainted(false);
+        button.setPreferredSize(new Dimension(150, 44));
     }
 
     public void refreshRates() {

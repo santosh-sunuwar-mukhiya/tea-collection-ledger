@@ -518,13 +518,12 @@ public class AdminDashboardPanel extends JPanel {
                 return;
             }
             try {
-                LocalDate.parse(query);
                 TimedResult<ArrayList<CollectionRecord>> result = controller.searchCollectionsByDate(query);
                 displayedRecords = result.getValue();
                 algorithmLabel.setText(algorithmText("Linear Search", result.getElapsedMilliseconds()));
                 displayRecords();
-            } catch (java.time.format.DateTimeParseException exception) {
-                showError(this, new IllegalArgumentException("Date must be a valid date in yyyy-MM-dd format."));
+            } catch (IllegalArgumentException exception) {
+                showError(this, exception);
             }
         }
 

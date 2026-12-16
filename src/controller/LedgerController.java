@@ -16,23 +16,64 @@ import java.util.LinkedList;
 
 public class LedgerController {
     private final DataStore store;
+    private User authenticatedUser;
 
     public LedgerController(DataStore store) { this.store = store; }
 
     public User authenticate(String username, String password, User.Role role) {
-        if (username == null) return null;
+        authenticatedUser = null;
+        if (username == null || username.trim().isEmpty() || password == null || password.isEmpty() || role == null) {
+            return null;
+        }
         User user = store.findUser(username.trim());
-        if (user == null || !user.getPassword().equals(password) || user.getRole() != role) return null;
+        if (user == null || !user.passwordMatches(password) || user.getRole() != role) return null;
+        authenticatedUser = user;
         return user;
     }
 
-    public ArrayList<Farmer> getFarmers() { return store.getFarmers(); }
-    public LinkedList<CollectionRecord> getCollectionRecords() { return store.getCollectionRecords(); }
-    public ArrayList<Payment> getPayments() { return store.getPayments(); }
-    public TeaGrade[] getGrades() { return store.getGrades(); }
-    public Farmer getFarmer(String farmerId) { return store.findFarmer(farmerId); }
+    public boolean isAuthenticated(User user) {
+        return user != null && authenticatedUser == user
+                && store.findUser(user.getUsername()) == user;
+    }
+
+    public void logout() { authenticatedUser = null; }
+
+    public ArrayList<Farmer> getFarmers() {
+        requireAdmin();
+        return copyFarmers(store.getFarmers());
+    }
+
+    public LinkedList<CollectionRecord> getCollectionRecords() {
+        requireAdmin();
+        LinkedList<CollectionRecord> records = new LinkedList<>();
+        for (CollectionRecord record : store.getCollectionRecords()) records.add(copyRecord(record));
+        return records;
+    }
+
+    public ArrayList<Payment> getPayments() {
+        requireAdmin();
+        ArrayList<Payment> payments = new ArrayList<>();
+        for (Payment payment : store.getPayments()) payments.add(copyPayment(payment));
+        return payments;
+    }
+
+    public TeaGrade[] getGrades() {
+        TeaGrade[] grades = store.getGrades();
+        TeaGrade[] copies = new TeaGrade[grades.length];
+        for (int i = 0; i < grades.length; i++) {
+            if (grades[i] != null) copies[i] = copyGrade(grades[i]);
+        }
+        return copies;
+    }
+
+    public Farmer getFarmer(String farmerId) {
+        requireFarmerScope(farmerId);
+        Farmer farmer = store.findFarmer(farmerId);
+        return farmer == null ? null : copyFarmer(farmer);
+    }
 
     public void addFarmer(String farmerId, String name, String phone, String village, String joinedDate) {
+        requireAdmin();
         validateFarmer(farmerId, name, phone, village, joinedDate);
         String normalizedId = farmerId.trim().toUpperCase();
         if (store.hasFarmerId(normalizedId) || store.findUser(normalizedId) != null) {
@@ -45,6 +86,7 @@ public class LedgerController {
 
     public void updateFarmer(String originalId, String farmerId, String name, String phone,
                              String village, String joinedDate) {
+        requireAdmin();
         validateFarmer(farmerId, name, phone, village, joinedDate);
         String normalizedId = farmerId.trim().toUpperCase();
         if (!originalId.equalsIgnoreCase(normalizedId)
@@ -57,9 +99,9 @@ public class LedgerController {
             User oldUser = store.findUser(originalId);
             store.removeUser(originalId);
             if (oldUser != null) {
-                oldUser.setUsername(updated.getFarmerId());
-                oldUser.setLinkedFarmerId(updated.getFarmerId());
-                store.addUser(oldUser);
+                User renamedUser = oldUser.withIdentity(updated.getFarmerId(), updated.getFarmerId());
+                store.addUser(renamedUser);
+                if (authenticatedUser == oldUser) authenticatedUser = renamedUser;
             }
             for (CollectionRecord record : store.getCollectionRecords()) {
                 if (record.getFarmerId().equalsIgnoreCase(originalId)) record.setFarmerId(updated.getFarmerId());
@@ -68,11 +110,13 @@ public class LedgerController {
     }
 
     public void deleteFarmer(String farmerId) {
+        requireAdmin();
         if (!store.removeFarmer(farmerId)) throw new IllegalArgumentException("Farmer was not found.");
         store.removeCollectionRecordsForFarmer(farmerId);
     }
 
     public void updateGradeRate(String gradeName, double rate) {
+        requireAdmin();
         if (!Double.isFinite(rate) || rate <= 0) throw new IllegalArgumentException("Rate must be a positive number.");
         for (TeaGrade grade : store.getGrades()) {
             if (grade.getGradeName().equals(gradeName)) {
@@ -95,21 +139,48 @@ public class LedgerController {
     }
 
     public CollectionRecord addCollection(String farmerId, String gradeName, double weight, String date) {
+        requireAdmin();
         if (store.findFarmer(farmerId) == null) throw new IllegalArgumentException("Select a valid farmer.");
         if (!Double.isFinite(weight) || weight <= 0) throw new IllegalArgumentException("Weight must be a positive number.");
         validateDate(date);
         double rate = getRate(gradeName);
         CollectionRecord record = new CollectionRecord(
-                String.format("C%03d", store.nextRecordNumber()), farmerId, gradeName, weight, rate, date, false);
+                String.format("C%03d", store.nextRecordNumber()), farmerId, gradeName, weight, rate, date.trim(), false);
         store.addCollectionRecord(record);
-        return record;
+        return copyRecord(record);
+    }
+
+    public CollectionRecord updateCollection(String recordId, String farmerId, String gradeName,
+                                             double weight, String date) {
+        requireAdmin();
+        requireText(recordId, "Collection record");
+        if (store.findFarmer(farmerId) == null) throw new IllegalArgumentException("Select a valid farmer.");
+        if (!Double.isFinite(weight) || weight <= 0) throw new IllegalArgumentException("Weight must be a positive number.");
+        validateDate(date);
+        double rate = getRate(gradeName);
+        for (CollectionRecord record : store.getCollectionRecords()) {
+            if (record.getRecordId().equals(recordId)) {
+                if (record.isPaid()) {
+                    throw new IllegalArgumentException("Paid collection records cannot be changed.");
+                }
+                record.setFarmerId(farmerId);
+                record.setGradeName(gradeName);
+                record.setWeightKg(weight);
+                record.setRateAtTime(rate);
+                record.setDate(date.trim());
+                return copyRecord(record);
+            }
+        }
+        throw new IllegalArgumentException("Collection record was not found.");
     }
 
     public void deleteCollection(String recordId) {
+        requireAdmin();
         if (!store.removeCollectionRecord(recordId)) throw new IllegalArgumentException("Collection record was not found.");
     }
 
     public Payment payFarmer(String farmerId, String method) {
+        requireAdmin();
         if (store.findFarmer(farmerId) == null) throw new IllegalArgumentException("Farmer was not found.");
         if (!"Cash".equals(method) && !"Bank Transfer".equals(method) && !"eSewa".equals(method)) {
             throw new IllegalArgumentException("Choose a valid payment method.");
@@ -125,55 +196,64 @@ public class LedgerController {
         Payment payment = new Payment(String.format("P%03d", store.nextPaymentNumber()),
                 farmerId, total, LocalDate.now().toString(), method);
         store.addPayment(payment);
-        return payment;
+        return copyPayment(payment);
     }
 
     public TimedResult<ArrayList<Farmer>> searchFarmersByName(String query) {
+        requireAdmin();
         long start = System.nanoTime();
-        ArrayList<Farmer> result = Algorithms.linearSearchFarmersByName(store.getFarmers(), query);
+        ArrayList<Farmer> result = copyFarmers(Algorithms.linearSearchFarmersByName(store.getFarmers(), query));
         return timed(result, start);
     }
 
     public TimedResult<Farmer> searchFarmerById(String farmerId) {
+        requireAdmin();
         long start = System.nanoTime();
         Farmer result = Algorithms.binarySearchFarmerById(store.getFarmers(), farmerId);
-        return timed(result, start);
+        return timed(result == null ? null : copyFarmer(result), start);
     }
 
     public TimedResult<ArrayList<Farmer>> sortFarmersByName(boolean ascending) {
+        requireAdmin();
         long start = System.nanoTime();
-        return timed(Algorithms.bubbleSortFarmersByName(store.getFarmers(), ascending), start);
+        return timed(copyFarmers(Algorithms.bubbleSortFarmersByName(store.getFarmers(), ascending)), start);
     }
 
     public TimedResult<ArrayList<Farmer>> sortFarmersByQuantity(boolean ascending) {
+        requireAdmin();
         long start = System.nanoTime();
         HashMap<String, Double> totals = new HashMap<>();
         for (CollectionRecord record : store.getCollectionRecords()) {
             double current = totals.containsKey(record.getFarmerId()) ? totals.get(record.getFarmerId()) : 0.0;
             totals.put(record.getFarmerId(), current + record.getWeightKg());
         }
-        return timed(Algorithms.bubbleSortFarmersByQuantity(store.getFarmers(), totals, ascending), start);
+        return timed(copyFarmers(Algorithms.bubbleSortFarmersByQuantity(store.getFarmers(), totals, ascending)), start);
     }
 
     public TimedResult<ArrayList<CollectionRecord>> searchCollectionsByDate(String date) {
+        requireAdmin();
+        validateDate(date);
         long start = System.nanoTime();
-        return timed(Algorithms.linearSearchRecordsByDate(store.getCollectionRecords(), date), start);
+        return timed(copyRecords(Algorithms.linearSearchRecordsByDate(store.getCollectionRecords(), date)), start);
     }
 
     public TimedResult<ArrayList<CollectionRecord>> sortCollections(String field, boolean ascending) {
+        requireAdmin();
         long start = System.nanoTime();
-        return timed(Algorithms.mergeSortRecords(store.getCollectionRecords(), field, ascending), start);
+        return timed(copyRecords(Algorithms.mergeSortRecords(store.getCollectionRecords(), field, ascending)), start);
     }
 
     public ArrayList<CollectionRecord> getRecordsForFarmer(String farmerId) {
+        requireFarmerScope(farmerId);
         ArrayList<CollectionRecord> result = new ArrayList<>();
         for (CollectionRecord record : store.getCollectionRecords()) {
-            if (record.getFarmerId().equalsIgnoreCase(farmerId)) result.add(record);
+            if (record.getFarmerId().equalsIgnoreCase(farmerId)) result.add(copyRecord(record));
         }
         return result;
     }
 
     public double[] getFarmerTotals(String farmerId) {
+        requireFarmerScope(farmerId);
         double[] totals = new double[3];
         for (CollectionRecord record : store.getCollectionRecords()) {
             if (record.getFarmerId().equalsIgnoreCase(farmerId)) {
@@ -186,6 +266,7 @@ public class LedgerController {
     }
 
     public HashMap<String, Double> getPendingBalances() {
+        requireAdmin();
         HashMap<String, Double> pending = new HashMap<>();
         for (CollectionRecord record : store.getCollectionRecords()) {
             if (!record.isPaid()) {
@@ -197,12 +278,14 @@ public class LedgerController {
     }
 
     public double getPendingTotal() {
+        requireAdmin();
         double total = 0;
         for (Double balance : getPendingBalances().values()) total += balance;
         return total;
     }
 
     public double[] getTodayTotals() {
+        requireAdmin();
         double[] totals = new double[2];
         String today = LocalDate.now().toString();
         for (CollectionRecord record : store.getCollectionRecords()) {
@@ -215,10 +298,71 @@ public class LedgerController {
     }
 
     public ArrayList<CollectionRecord> getLatestRecords(int count) {
+        requireAdmin();
         LinkedList<CollectionRecord> records = store.getCollectionRecords();
         ArrayList<CollectionRecord> latest = new ArrayList<>();
-        for (int i = records.size() - 1; i >= 0 && latest.size() < count; i--) latest.add(records.get(i));
+        for (int i = records.size() - 1; i >= 0 && latest.size() < count; i--) {
+            latest.add(copyRecord(records.get(i)));
+        }
         return latest;
+    }
+
+    private void requireAdmin() {
+        User user = requireAuthenticated();
+        if (user.getRole() != User.Role.ADMIN) {
+            throw new SecurityException("Administrator access is required.");
+        }
+    }
+
+    private void requireFarmerScope(String farmerId) {
+        User user = requireAuthenticated();
+        if (user.getRole() == User.Role.ADMIN) return;
+        if (user.getRole() != User.Role.FARMER) {
+            throw new SecurityException("Farmer access is required.");
+        }
+        String linkedFarmerId = user.getLinkedFarmerId();
+        if (linkedFarmerId == null || farmerId == null || !linkedFarmerId.equalsIgnoreCase(farmerId)) {
+            throw new SecurityException("Farmers can access only their own records.");
+        }
+    }
+
+    private User requireAuthenticated() {
+        if (authenticatedUser == null
+                || store.findUser(authenticatedUser.getUsername()) != authenticatedUser) {
+            throw new SecurityException("Sign in is required.");
+        }
+        return authenticatedUser;
+    }
+
+    private ArrayList<Farmer> copyFarmers(ArrayList<Farmer> farmers) {
+        ArrayList<Farmer> copies = new ArrayList<>(farmers.size());
+        for (Farmer farmer : farmers) copies.add(copyFarmer(farmer));
+        return copies;
+    }
+
+    private ArrayList<CollectionRecord> copyRecords(ArrayList<CollectionRecord> records) {
+        ArrayList<CollectionRecord> copies = new ArrayList<>(records.size());
+        for (CollectionRecord record : records) copies.add(copyRecord(record));
+        return copies;
+    }
+
+    private Farmer copyFarmer(Farmer farmer) {
+        return new Farmer(farmer.getFarmerId(), farmer.getFullName(), farmer.getPhone(),
+                farmer.getVillageWard(), farmer.getJoinedDate());
+    }
+
+    private CollectionRecord copyRecord(CollectionRecord record) {
+        return new CollectionRecord(record.getRecordId(), record.getFarmerId(), record.getGradeName(),
+                record.getWeightKg(), record.getRateAtTime(), record.getDate(), record.isPaid());
+    }
+
+    private Payment copyPayment(Payment payment) {
+        return new Payment(payment.getPaymentId(), payment.getFarmerId(), payment.getTotalAmount(),
+                payment.getDate(), payment.getMethod());
+    }
+
+    private TeaGrade copyGrade(TeaGrade grade) {
+        return new TeaGrade(grade.getGradeName(), grade.getRatePerKg());
     }
 
     private void validateFarmer(String farmerId, String name, String phone, String village, String joinedDate) {
@@ -234,7 +378,7 @@ public class LedgerController {
     private void validateDate(String date) {
         requireText(date, "Date");
         try {
-            LocalDate.parse(date);
+            LocalDate.parse(date.trim());
         } catch (DateTimeParseException exception) {
             throw new IllegalArgumentException("Date must be a valid date in yyyy-MM-dd format.");
         }

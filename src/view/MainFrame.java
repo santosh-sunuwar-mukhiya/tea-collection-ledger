@@ -53,6 +53,10 @@ public class MainFrame extends JFrame {
     }
 
     public void loginSucceeded(User user) {
+        if (!controller.isAuthenticated(user)) {
+            showHome();
+            return;
+        }
         if (user.getRole() == User.Role.ADMIN) {
             adminDashboardPanel.refreshAll();
             cardLayout.show(cards, "admin");
@@ -63,6 +67,7 @@ public class MainFrame extends JFrame {
     }
 
     public void logout() {
+        controller.logout();
         showHome();
     }
 

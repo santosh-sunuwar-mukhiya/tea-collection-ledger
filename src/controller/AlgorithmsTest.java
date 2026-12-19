@@ -1,4 +1,4 @@
-package algorithms;
+package controller;
 
 import model.CollectionRecord;
 import model.Farmer;

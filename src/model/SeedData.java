@@ -1,10 +1,4 @@
-package data;
-
-import model.CollectionRecord;
-import model.Farmer;
-import model.Payment;
-import model.TeaGrade;
-import model.User;
+package model;
 
 import java.time.LocalDate;
 import java.util.ArrayList;

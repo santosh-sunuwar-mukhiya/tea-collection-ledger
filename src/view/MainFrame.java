@@ -1,13 +1,10 @@
 package view;
 
 import controller.LedgerController;
-import data.DataStore;
-import data.SeedData;
 import model.User;
 
 import javax.swing.JFrame;
 import javax.swing.JPanel;
-import javax.swing.SwingUtilities;
 import java.awt.CardLayout;
 
 public class MainFrame extends JFrame {
@@ -19,11 +16,9 @@ public class MainFrame extends JFrame {
     private final FarmerDashboardPanel farmerDashboardPanel;
     private final AdminDashboardPanel adminDashboardPanel;
 
-    public MainFrame() {
+    public MainFrame(LedgerController controller) {
         super("Ilam Tea Leaf Collection Ledger");
-        DataStore store = new DataStore();
-        SeedData.load(store);
-        controller = new LedgerController(store);
+        this.controller = controller;
         homePanel = new HomePanel(this, controller);
         loginPanel = new LoginPanel(this, controller);
         farmerDashboardPanel = new FarmerDashboardPanel(this, controller);
@@ -69,9 +64,5 @@ public class MainFrame extends JFrame {
     public void logout() {
         controller.logout();
         showHome();
-    }
-
-    public static void launch() {
-        SwingUtilities.invokeLater(() -> new MainFrame().setVisible(true));
     }
 }

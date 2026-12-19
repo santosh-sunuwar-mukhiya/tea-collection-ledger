@@ -1,9 +1,9 @@
 package controller;
 
-import data.DataStore;
-import data.SeedData;
 import model.CollectionRecord;
+import model.DataStore;
 import model.Farmer;
+import model.SeedData;
 import model.User;
 
 public final class LedgerControllerTest {

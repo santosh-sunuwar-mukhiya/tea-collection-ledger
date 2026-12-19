@@ -1,8 +1,7 @@
 package controller;
 
-import algorithms.Algorithms;
-import data.DataStore;
 import model.CollectionRecord;
+import model.DataStore;
 import model.Farmer;
 import model.Payment;
 import model.TeaGrade;

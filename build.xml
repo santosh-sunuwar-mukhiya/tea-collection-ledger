@@ -4,7 +4,7 @@
     <property name="classes.dir" location="${build.dir}/classes"/>
     <property name="dist.dir" location="dist"/>
     <property name="jar.file" location="${dist.dir}/tea-collection-ledger.jar"/>
-    <property name="main.class" value="Main"/>
+    <property name="main.class" value="controller.Main"/>
 
     <target name="clean">
         <delete dir="${build.dir}"/>
@@ -31,7 +31,7 @@
     </target>
 
     <target name="test" depends="compile">
-        <java classname="algorithms.AlgorithmsTest" classpath="${classes.dir}" fork="true" failonerror="true"/>
+        <java classname="controller.AlgorithmsTest" classpath="${classes.dir}" fork="true" failonerror="true"/>
         <java classname="controller.LedgerControllerTest" classpath="${classes.dir}" fork="true" failonerror="true"/>
     </target>
 </project>

@@ -141,7 +141,7 @@ public class LedgerController {
     }
 
     public double calculateAmount(String gradeName, double weight) {
-        return getRate(gradeName) * weight;
+        return CollectionRecord.calculateAmount(weight, getRate(gradeName));
     }
 
     public CollectionRecord addCollection(String farmerId, String gradeName, double weight, String date) {
@@ -198,12 +198,8 @@ public class LedgerController {
         if (!"Cash".equals(method) && !"Bank Transfer".equals(method) && !"eSewa".equals(method)) {
             throw new IllegalArgumentException("Choose a valid payment method.");
         }
-        double total = store.markUnpaidCollectionRecordsPaid(farmerId);
-        if (total <= 0) throw new IllegalArgumentException("This farmer has no unpaid balance.");
-        Payment payment = new Payment(String.format("P%03d", store.nextPaymentNumber()),
-                farmerId, total, LocalDate.now().toString(), method);
-        store.addPayment(payment);
-        return copyPayment(payment);
+        return store.recordPaymentForFarmer(farmerId, String.format("P%03d", store.nextPaymentNumber()),
+                LocalDate.now().toString(), method);
     }
 
     public TimedResult<ArrayList<Farmer>> searchFarmersByName(String query) {
@@ -232,7 +228,7 @@ public class LedgerController {
         HashMap<String, Double> totals = new HashMap<>();
         for (CollectionRecord record : store.getCollectionRecords()) {
             double current = totals.containsKey(record.getFarmerId()) ? totals.get(record.getFarmerId()) : 0.0;
-            totals.put(record.getFarmerId(), current + record.getWeightKg());
+            totals.put(record.getFarmerId(), addFinite(current, record.getWeightKg(), "Farmer weight total"));
         }
         return timed(copyFarmers(Algorithms.bubbleSortFarmersByQuantity(store.getFarmers(), totals, ascending)), start);
     }
@@ -264,9 +260,10 @@ public class LedgerController {
         double[] totals = new double[3];
         for (CollectionRecord record : store.getCollectionRecords()) {
             if (record.getFarmerId().equalsIgnoreCase(farmerId)) {
-                totals[0] += record.getAmount();
-                if (record.isPaid()) totals[1] += record.getAmount();
-                else totals[2] += record.getAmount();
+                double amount = record.getAmount();
+                totals[0] = addFinite(totals[0], amount, "Farmer collection total");
+                if (record.isPaid()) totals[1] = addFinite(totals[1], amount, "Farmer paid total");
+                else totals[2] = addFinite(totals[2], amount, "Farmer unpaid total");
             }
         }
         return totals;
@@ -278,7 +275,8 @@ public class LedgerController {
         for (CollectionRecord record : store.getCollectionRecords()) {
             if (!record.isPaid()) {
                 double current = pending.containsKey(record.getFarmerId()) ? pending.get(record.getFarmerId()) : 0.0;
-                pending.put(record.getFarmerId(), current + record.getAmount());
+                pending.put(record.getFarmerId(),
+                        addFinite(current, record.getAmount(), "Farmer pending balance"));
             }
         }
         return pending;
@@ -287,7 +285,9 @@ public class LedgerController {
     public double getPendingTotal() {
         requireAdmin();
         double total = 0;
-        for (Double balance : getPendingBalances().values()) total += balance;
+        for (Double balance : getPendingBalances().values()) {
+            total = addFinite(total, balance, "Overall pending total");
+        }
         return total;
     }
 
@@ -297,8 +297,8 @@ public class LedgerController {
         String today = LocalDate.now().toString();
         for (CollectionRecord record : store.getCollectionRecords()) {
             if (record.getDate().equals(today)) {
-                totals[0] += record.getWeightKg();
-                totals[1] += record.getAmount();
+                totals[0] = addFinite(totals[0], record.getWeightKg(), "Today's collection weight");
+                totals[1] = addFinite(totals[1], record.getAmount(), "Today's collection amount");
             }
         }
         return totals;
@@ -321,6 +321,14 @@ public class LedgerController {
         if (user.getRole() != User.Role.ADMIN) {
             throw new SecurityException("Administrator access is required.");
         }
+    }
+
+    private static double addFinite(double total, double amount, String label) {
+        double result = total + amount;
+        if (!Double.isFinite(amount) || !Double.isFinite(result)) {
+            throw new ArithmeticException(label + " exceeds the finite numeric range.");
+        }
+        return result;
     }
 
     private void requireFarmerScope(String farmerId) {

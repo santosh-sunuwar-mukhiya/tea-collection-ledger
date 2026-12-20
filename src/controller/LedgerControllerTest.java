@@ -8,6 +8,7 @@ import model.SeedData;
 import model.TeaGrade;
 import model.User;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -28,6 +29,7 @@ public final class LedgerControllerTest {
         verifyCollectionRecordInvariants(store);
         verifyDataStoreDefensiveCopies();
         verifyDataStoreIntegrity();
+        verifyPaymentTransactions();
         verifyControlledMutations();
         verifyRecentQueueStorage();
         verifyRecentQueueDeletionReplenishment();
@@ -371,6 +373,12 @@ public final class LedgerControllerTest {
                     () -> new CollectionRecord("C900", "F001", "Premium",
                             2, invalidRate, "2026-02-28", false));
         }
+        expectIllegalArgumentException("overflowing construction amount",
+                () -> new CollectionRecord("C900", "F001", "Premium",
+                        Double.MAX_VALUE, 2, "2026-02-28", false));
+        expectIllegalArgumentException("underflowing construction amount",
+                () -> new CollectionRecord("C900", "F001", "Premium",
+                        Double.MIN_VALUE, 0.5, "2026-02-28", false));
         String[] invalidDates = {null, "", "2026-2-28", "2026-02-30", " 2026-02-28"};
         for (String invalidDate : invalidDates) {
             expectIllegalArgumentException("invalid construction date",
@@ -381,6 +389,14 @@ public final class LedgerControllerTest {
         checkClose(record.getAmount(), 270, "amount recalculates after changing weight");
         record.setRateAtTime(100);
         checkClose(record.getAmount(), 300, "amount recalculates after changing recorded rate");
+        expectIllegalArgumentException("overflowing weight setter",
+                () -> record.setWeightKg(Double.MAX_VALUE));
+        check(record.getWeightKg() == 3 && record.getAmount() == 300,
+                "overflowing weight setter preserves previous state");
+        expectIllegalArgumentException("overflowing rate setter",
+                () -> record.setRateAtTime(Double.MAX_VALUE));
+        check(record.getRateAtTime() == 100 && record.getAmount() == 300,
+                "overflowing rate setter preserves previous state");
         for (double invalidWeight : invalidWeights) {
             expectIllegalArgumentException("invalid weight setter",
                     () -> record.setWeightKg(invalidWeight));
@@ -393,6 +409,20 @@ public final class LedgerControllerTest {
             checkClose(record.getRateAtTime(), 100, "invalid rate setter preserves previous rate");
             checkClose(record.getAmount(), 300, "invalid rate setter preserves amount");
         }
+        CollectionRecord minimumAmountRecord = new CollectionRecord(
+                "C902", "F001", "Premium", Double.MIN_VALUE, 1, "2026-02-28", false);
+        expectIllegalArgumentException("underflowing rate setter",
+                () -> minimumAmountRecord.setRateAtTime(0.5));
+        check(minimumAmountRecord.getRateAtTime() == 1
+                        && minimumAmountRecord.getAmount() == Double.MIN_VALUE,
+                "underflowing rate setter preserves previous state");
+        CollectionRecord minimumRateRecord = new CollectionRecord(
+                "C903", "F001", "Premium", 1, Double.MIN_VALUE, "2026-02-28", false);
+        expectIllegalArgumentException("underflowing weight setter",
+                () -> minimumRateRecord.setWeightKg(0.5));
+        check(minimumRateRecord.getWeightKg() == 1
+                        && minimumRateRecord.getAmount() == Double.MIN_VALUE,
+                "underflowing weight setter preserves previous state");
         expectIllegalArgumentException("invalid farmer ID setter", () -> record.setFarmerId(" "));
         check("F001".equals(record.getFarmerId()), "invalid farmer ID setter preserves previous value");
         expectIllegalArgumentException("invalid grade name setter", () -> record.setGradeName(null));
@@ -640,11 +670,178 @@ public final class LedgerControllerTest {
                         && store.nextPaymentNumber() == 2,
                 "failed payment additions preserve payment history and valid IDs remain unique");
 
-        expectIllegalArgumentException("DataStore refuses to mark unknown-farmer collections paid",
-                () -> store.markUnpaidCollectionRecordsPaid("F999"));
+        expectIllegalArgumentException("DataStore refuses a payment for an unknown farmer",
+                () -> store.recordPaymentForFarmer("F999", "P302", "2026-01-08", "Cash"));
         checkCollectionStateUnchanged(store, recordsBeforeFailures, queueBeforeFailures,
-                "invalid payment marking preserves collection storage and queue");
+                "unknown-farmer payment preserves collection storage and queue");
         checkRecentQueueMatchesTail(store, "direct DataStore integrity checks preserve queue invariants");
+    }
+
+    private static void verifyPaymentTransactions() {
+        DataStore normalStore = createPaymentStore();
+        LedgerController normalController = createAdminController(normalStore);
+        normalStore.addCollectionRecord(new CollectionRecord(
+                "C401", "F401", "Premium", 2, 10, "2026-01-01", false));
+        normalStore.addCollectionRecord(new CollectionRecord(
+                "C402", "F401", "Premium", 3, 10, "2026-01-02", false));
+        check(normalController.getPendingBalances().get("F401") == 50
+                        && normalController.getPendingTotal() == 50
+                        && normalController.getFarmerTotals("F401")[2] == 50,
+                "normal unpaid records produce finite aggregate totals");
+        Queue<CollectionRecord> normalQueue = normalStore.getRecentCollectionRecords();
+        Payment successfulPayment = normalController.payFarmer("F401", "Cash");
+        check(successfulPayment.getTotalAmount() == 50
+                        && normalStore.getPayments().size() == 1
+                        && normalStore.getCollectionRecords().stream().allMatch(CollectionRecord::isPaid),
+                "successful payment records the complete total and marks unpaid records paid");
+        check(sameRecordIds(normalQueue, normalStore.getRecentCollectionRecords()),
+                "successful payment does not alter recent-record queue contents");
+        successfulPayment.setTotalAmount(1);
+        check(normalStore.getPayments().get(0).getTotalAmount() == 50,
+                "payment transaction returns an independent payment copy");
+
+        DataStore overflowStore = createPaymentStore();
+        LedgerController overflowController = createAdminController(overflowStore);
+        overflowStore.addPayment(new Payment("P499", "F401", 5, "2026-01-01", "Cash"));
+        String today = LocalDate.now().toString();
+        overflowStore.addCollectionRecord(new CollectionRecord(
+                "C411", "F401", "Premium", 1, 1.2e308, today, false));
+        overflowStore.addCollectionRecord(new CollectionRecord(
+                "C412", "F401", "Premium", 1, 1.2e308, today, false));
+        ArrayList<CollectionRecord> overflowRecords = new ArrayList<>(overflowStore.getCollectionRecords());
+        ArrayList<Payment> overflowPayments = overflowStore.getPayments();
+        Queue<CollectionRecord> overflowQueue = overflowStore.getRecentCollectionRecords();
+        expectArithmeticException("farmer monetary aggregate overflow",
+                () -> overflowController.getFarmerTotals("F401"));
+        expectArithmeticException("pending balance overflow",
+                overflowController::getPendingBalances);
+        expectArithmeticException("pending total overflow",
+                overflowController::getPendingTotal);
+        expectArithmeticException("today monetary aggregate overflow",
+                overflowController::getTodayTotals);
+        expectArithmeticException("payment total overflow",
+                () -> overflowStore.recordPaymentForFarmer(
+                        "F401", "P401", today, "Cash"));
+        checkFailedPaymentUnchanged(overflowStore, overflowRecords, overflowPayments, overflowQueue,
+                "overflowing payment transaction");
+
+        DataStore totalOverflowStore = createPaymentStore();
+        totalOverflowStore.addFarmer(new Farmer("F402", "Second Payment Farmer", "9812345602",
+                "Ilam", "2026-01-01"));
+        LedgerController totalOverflowController = createAdminController(totalOverflowStore);
+        totalOverflowStore.addCollectionRecord(new CollectionRecord(
+                "C413", "F401", "Premium", 1, 1.2e308, today, false));
+        totalOverflowStore.addCollectionRecord(new CollectionRecord(
+                "C414", "F402", "Premium", 1, 1.2e308, today, false));
+        check(totalOverflowController.getPendingBalances().size() == 2,
+                "per-farmer pending balances remain finite before overall overflow");
+        expectArithmeticException("overall pending total overflow",
+                totalOverflowController::getPendingTotal);
+
+        DataStore duplicateStore = createPaymentStore();
+        LedgerController duplicateController = createAdminController(duplicateStore);
+        duplicateStore.addCollectionRecord(new CollectionRecord(
+                "C421", "F401", "Premium", 2, 10, "2026-01-01", false));
+        duplicateStore.addPayment(new Payment("P421", "F401", 20, "2026-01-02", "Cash"));
+        ArrayList<CollectionRecord> duplicateRecords = new ArrayList<>(duplicateStore.getCollectionRecords());
+        ArrayList<Payment> duplicatePayments = duplicateStore.getPayments();
+        Queue<CollectionRecord> duplicateQueue = duplicateStore.getRecentCollectionRecords();
+        expectIllegalArgumentException("duplicate payment ID leaves records unpaid",
+                () -> duplicateStore.recordPaymentForFarmer(
+                        "F401", "P421", "2026-01-03", "Cash"));
+        checkFailedPaymentUnchanged(duplicateStore, duplicateRecords, duplicatePayments, duplicateQueue,
+                "duplicate payment ID");
+
+        DataStore invalidMethodStore = createPaymentStore();
+        LedgerController invalidMethodController = createAdminController(invalidMethodStore);
+        invalidMethodStore.addCollectionRecord(new CollectionRecord(
+                "C431", "F401", "Premium", 2, 10, "2026-01-01", false));
+        ArrayList<CollectionRecord> invalidMethodRecords =
+                new ArrayList<>(invalidMethodStore.getCollectionRecords());
+        ArrayList<Payment> invalidMethodPayments = invalidMethodStore.getPayments();
+        Queue<CollectionRecord> invalidMethodQueue = invalidMethodStore.getRecentCollectionRecords();
+        expectIllegalArgumentException("invalid payment method is rejected",
+                () -> invalidMethodController.payFarmer("F401", "Cheque"));
+        checkFailedPaymentUnchanged(invalidMethodStore, invalidMethodRecords,
+                invalidMethodPayments, invalidMethodQueue, "invalid payment method");
+
+        DataStore noBalanceStore = createPaymentStore();
+        LedgerController noBalanceController = createAdminController(noBalanceStore);
+        ArrayList<CollectionRecord> noBalanceRecords =
+                new ArrayList<>(noBalanceStore.getCollectionRecords());
+        ArrayList<Payment> noBalancePayments = noBalanceStore.getPayments();
+        Queue<CollectionRecord> noBalanceQueue = noBalanceStore.getRecentCollectionRecords();
+        expectIllegalArgumentException("farmer without unpaid records is rejected",
+                () -> noBalanceController.payFarmer("F401", "Cash"));
+        checkFailedPaymentUnchanged(noBalanceStore, noBalanceRecords,
+                noBalancePayments, noBalanceQueue, "farmer without unpaid records");
+
+        DataStore updateStore = createPaymentStore();
+        CollectionRecord original = new CollectionRecord(
+                "C441", "F401", "Premium", 1e308, 1e-308, "2026-01-01", false);
+        updateStore.addCollectionRecord(original);
+        CollectionRecord ratioUpdate = new CollectionRecord(
+                "C441", "F401", "Premium", 1e-308, 1e308, "2026-01-02", false);
+        CollectionRecord updated = updateStore.updateUnpaidCollectionRecord(ratioUpdate);
+        check(updated != null && Double.isFinite(updated.getAmount())
+                        && updateStore.getCollectionRecords().get(0).getWeightKg() == 1e-308
+                        && updateStore.getCollectionRecords().get(0).getRateAtTime() == 1e308,
+                "collection updates validate and apply weight-rate pairs atomically");
+    }
+
+    private static DataStore createPaymentStore() {
+        DataStore store = new DataStore();
+        store.setGrade(0, new TeaGrade("Premium", 10));
+        store.addFarmer(new Farmer("F401", "Payment Farmer", "9812345601",
+                "Ilam", "2026-01-01"));
+        store.addUser(new User("admin", "admin123", User.Role.ADMIN, null));
+        return store;
+    }
+
+    private static LedgerController createAdminController(DataStore store) {
+        LedgerController controller = new LedgerController(store);
+        check(controller.authenticate("admin", "admin123", User.Role.ADMIN) != null,
+                "payment transaction administrator login");
+        return controller;
+    }
+
+    private static void checkFailedPaymentUnchanged(DataStore store,
+                                                    ArrayList<CollectionRecord> expectedRecords,
+                                                    ArrayList<Payment> expectedPayments,
+                                                    Queue<CollectionRecord> expectedQueue,
+                                                    String name) {
+        check(sameCollectionRecords(expectedRecords,
+                        new ArrayList<>(store.getCollectionRecords())),
+                name + " leaves collection records and paid flags unchanged");
+        check(samePayments(expectedPayments, store.getPayments()),
+                name + " leaves payment history and count unchanged");
+        check(sameRecordIds(expectedQueue, store.getRecentCollectionRecords()),
+                name + " leaves the recent-record queue unchanged");
+    }
+
+    private static boolean samePayments(ArrayList<Payment> first, ArrayList<Payment> second) {
+        if (first.size() != second.size()) return false;
+        for (int i = 0; i < first.size(); i++) {
+            Payment left = first.get(i);
+            Payment right = second.get(i);
+            if (!left.getPaymentId().equals(right.getPaymentId())
+                    || !left.getFarmerId().equals(right.getFarmerId())
+                    || left.getTotalAmount() != right.getTotalAmount()
+                    || !left.getDate().equals(right.getDate())
+                    || !left.getMethod().equals(right.getMethod())) return false;
+        }
+        return true;
+    }
+
+    private static void expectArithmeticException(String name, Runnable operation) {
+        try {
+            operation.run();
+        } catch (ArithmeticException exception) {
+            check(exception.getMessage() != null && exception.getMessage().contains("finite"),
+                    name + " reports a finite-range failure");
+            return;
+        }
+        throw new IllegalStateException("Failed: " + name);
     }
 
     private static void checkCollectionStateUnchanged(DataStore store,

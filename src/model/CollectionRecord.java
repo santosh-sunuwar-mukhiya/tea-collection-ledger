@@ -17,8 +17,7 @@ public class CollectionRecord {
         requireText(recordId, "Record ID");
         requireText(farmerId, "Farmer ID");
         requireText(gradeName, "Grade name");
-        requirePositiveFinite(weightKg, "Weight");
-        requirePositiveFinite(rateAtTime, "Rate");
+        calculateAmount(weightKg, rateAtTime);
         requireDate(date);
         this.recordId = recordId;
         this.farmerId = farmerId;
@@ -42,12 +41,17 @@ public class CollectionRecord {
     }
     public double getWeightKg() { return weightKg; }
     public void setWeightKg(double weightKg) {
-        requirePositiveFinite(weightKg, "Weight");
+        calculateAmount(weightKg, rateAtTime);
         this.weightKg = weightKg;
     }
     public double getRateAtTime() { return rateAtTime; }
     public void setRateAtTime(double rateAtTime) {
-        requirePositiveFinite(rateAtTime, "Rate");
+        calculateAmount(weightKg, rateAtTime);
+        this.rateAtTime = rateAtTime;
+    }
+    public void setWeightAndRate(double weightKg, double rateAtTime) {
+        calculateAmount(weightKg, rateAtTime);
+        this.weightKg = weightKg;
         this.rateAtTime = rateAtTime;
     }
     public double getAmount() { return weightKg * rateAtTime; }
@@ -69,6 +73,16 @@ public class CollectionRecord {
         if (!Double.isFinite(value) || value <= 0) {
             throw new IllegalArgumentException(label + " must be a positive finite number.");
         }
+    }
+
+    public static double calculateAmount(double weightKg, double rateAtTime) {
+        requirePositiveFinite(weightKg, "Weight");
+        requirePositiveFinite(rateAtTime, "Rate");
+        double amount = weightKg * rateAtTime;
+        if (!Double.isFinite(amount) || amount <= 0) {
+            throw new IllegalArgumentException("Collection amount must be a positive finite number.");
+        }
+        return amount;
     }
 
     private static void requireDate(String date) {

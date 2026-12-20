@@ -244,9 +244,8 @@ public class DataStore {
                 validateCollectionReferences(validatedCopy);
                 record.setFarmerId(validatedCopy.getFarmerId());
                 record.setGradeName(validatedCopy.getGradeName());
-                record.setWeightKg(validatedCopy.getWeightKg());
-                record.setRateAtTime(validatedCopy.getRateAtTime());
                 record.setDate(validatedCopy.getDate());
+                record.setWeightAndRate(validatedCopy.getWeightKg(), validatedCopy.getRateAtTime());
                 return copyRecord(record);
             }
         }
@@ -269,24 +268,46 @@ public class DataStore {
         return false;
     }
 
-    public double markUnpaidCollectionRecordsPaid(String farmerId) {
-        if (findFarmerInternal(farmerId) == null) {
+    public Payment recordPaymentForFarmer(String farmerId, String paymentId, String date, String method) {
+        Farmer farmer = findFarmerInternal(farmerId);
+        if (farmer == null) {
             throw new IllegalArgumentException("Farmer was not found.");
         }
         double total = 0;
         for (CollectionRecord record : collectionRecords) {
             if (record.getFarmerId().equalsIgnoreCase(farmerId) && !record.isPaid()) {
-                total += record.getAmount();
-            }
-        }
-        if (total > 0) {
-            for (CollectionRecord record : collectionRecords) {
-                if (record.getFarmerId().equalsIgnoreCase(farmerId) && !record.isPaid()) {
-                    record.setPaid(true);
+                double amount = record.getAmount();
+                if (!Double.isFinite(amount) || amount <= 0) {
+                    throw new ArithmeticException("Unpaid collection amount must be positive and finite.");
                 }
+                total = addFinite(total, amount, "Unpaid collection total");
             }
         }
-        return total;
+        if (total <= 0) {
+            throw new IllegalArgumentException("This farmer has no unpaid balance.");
+        }
+
+        Payment payment = new Payment(paymentId, farmer.getFarmerId(), total, date, method);
+        if (hasPaymentId(payment.getPaymentId())) {
+            throw new IllegalArgumentException("Payment ID already exists.");
+        }
+        Payment storedPayment = copyPayment(payment);
+        Payment returnedPayment = copyPayment(payment);
+        payments.add(storedPayment);
+        for (CollectionRecord record : collectionRecords) {
+            if (record.getFarmerId().equalsIgnoreCase(farmer.getFarmerId()) && !record.isPaid()) {
+                record.setPaid(true);
+            }
+        }
+        return returnedPayment;
+    }
+
+    private static double addFinite(double total, double amount, String label) {
+        double result = total + amount;
+        if (!Double.isFinite(result)) {
+            throw new ArithmeticException(label + " exceeds the finite numeric range.");
+        }
+        return result;
     }
     public boolean removeCollectionRecord(String recordId) {
         for (int i = 0; i < collectionRecords.size(); i++) {

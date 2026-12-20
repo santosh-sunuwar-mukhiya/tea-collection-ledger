@@ -56,6 +56,9 @@ public final class SeedData {
             if (record.isPaid()) {
                 int farmerIndex = Integer.parseInt(record.getFarmerId().substring(1)) - 1;
                 paidTotals[farmerIndex] += record.getAmount();
+                if (!Double.isFinite(paidTotals[farmerIndex])) {
+                    throw new ArithmeticException("Seeded farmer payment total exceeds the finite numeric range.");
+                }
             }
         }
         int paymentNumber = 1;

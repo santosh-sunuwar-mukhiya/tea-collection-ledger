@@ -18,6 +18,12 @@ public final class LedgerControllerTest {
     public static void main(String[] args) {
         DataStore store = new DataStore();
         SeedData.load(store);
+        verifyFarmerModelInvariants();
+        verifyTeaGradeModelInvariants();
+        verifyPaymentModelInvariants();
+        check(store.getFarmers().size() == 12 && store.getCollectionRecords().size() == 56
+                        && store.getPayments().size() > 0,
+                "SeedData loads valid farmers, collections, and payments");
         verifyCollectionRecordInvariants(store);
         verifyDataStoreDefensiveCopies();
         verifyControlledMutations();
@@ -120,6 +126,117 @@ public final class LedgerControllerTest {
         controller.logout();
         expectSecurityException("farmer reads after logout", () -> controller.getRecordsForFarmer("F001"));
         System.out.println("Ledger controller checks passed.");
+    }
+
+    private static void verifyFarmerModelInvariants() {
+        Farmer farmer = new Farmer(" F001 ", " Sita Rai ", " 9812345601 ",
+                " Ilam Bazaar ", "2024-02-29");
+        check("F001".equals(farmer.getFarmerId()) && "Sita Rai".equals(farmer.getFullName())
+                        && "9812345601".equals(farmer.getPhone())
+                        && "Ilam Bazaar".equals(farmer.getVillageWard()),
+                "farmer construction trims text fields");
+        check("2024-02-29".equals(farmer.getJoinedDate()), "valid leap-year farmer date is accepted");
+
+        String[] invalidRequiredText = {null, "", "  "};
+        for (String invalid : invalidRequiredText) {
+            expectIllegalArgumentException("invalid farmer ID construction",
+                    () -> new Farmer(invalid, "Name", "9812345601", "Village", "2024-01-01"));
+            expectIllegalArgumentException("invalid farmer name construction",
+                    () -> new Farmer("F001", invalid, "9812345601", "Village", "2024-01-01"));
+            expectIllegalArgumentException("invalid farmer village construction",
+                    () -> new Farmer("F001", "Name", "9812345601", invalid, "2024-01-01"));
+        }
+        String[] invalidPhones = {null, "", "123456789", "12345678901", "12345abcde", "123-456-789"};
+        for (String invalid : invalidPhones) {
+            expectIllegalArgumentException("invalid farmer phone construction",
+                    () -> new Farmer("F001", "Name", invalid, "Village", "2024-01-01"));
+        }
+        String[] invalidDates = {null, "", "2024-2-29", "2023-02-29", "2024-02-30", " 2024-02-29"};
+        for (String invalid : invalidDates) {
+            expectIllegalArgumentException("invalid farmer date construction",
+                    () -> new Farmer("F001", "Name", "9812345601", "Village", invalid));
+        }
+
+        expectIllegalArgumentException("invalid farmer ID setter", () -> farmer.setFarmerId(" "));
+        check("F001".equals(farmer.getFarmerId()), "invalid farmer ID setter preserves its value");
+        expectIllegalArgumentException("invalid farmer name setter", () -> farmer.setFullName(null));
+        check("Sita Rai".equals(farmer.getFullName()), "invalid farmer name setter preserves its value");
+        expectIllegalArgumentException("invalid farmer phone setter", () -> farmer.setPhone("123"));
+        check("9812345601".equals(farmer.getPhone()), "invalid farmer phone setter preserves its value");
+        expectIllegalArgumentException("invalid farmer village setter", () -> farmer.setVillageWard(" "));
+        check("Ilam Bazaar".equals(farmer.getVillageWard()), "invalid farmer village setter preserves its value");
+        expectIllegalArgumentException("invalid farmer date setter", () -> farmer.setJoinedDate("2024-02-30"));
+        check("2024-02-29".equals(farmer.getJoinedDate()), "invalid farmer date setter preserves its value");
+        farmer.setFullName(" Updated Name ");
+        check("Updated Name".equals(farmer.getFullName()), "farmer setter trims text values");
+    }
+
+    private static void verifyTeaGradeModelInvariants() {
+        TeaGrade grade = new TeaGrade(" Premium ", 90);
+        check("Premium".equals(grade.getGradeName()) && grade.getRatePerKg() == 90,
+                "valid tea grade construction trims its name");
+        expectIllegalArgumentException("null grade name construction", () -> new TeaGrade(null, 90));
+        expectIllegalArgumentException("blank grade name construction", () -> new TeaGrade(" ", 90));
+
+        double[] invalidRates = {0, -1, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY};
+        for (double invalidRate : invalidRates) {
+            expectIllegalArgumentException("invalid tea grade rate construction",
+                    () -> new TeaGrade("Premium", invalidRate));
+            expectIllegalArgumentException("invalid tea grade rate setter", () -> grade.setRatePerKg(invalidRate));
+            check(grade.getRatePerKg() == 90, "invalid tea grade rate setter preserves its value");
+        }
+        expectIllegalArgumentException("null grade name setter", () -> grade.setGradeName(null));
+        check("Premium".equals(grade.getGradeName()), "null tea grade name setter preserves its value");
+        expectIllegalArgumentException("blank grade name setter", () -> grade.setGradeName(" \t "));
+        check("Premium".equals(grade.getGradeName()), "invalid tea grade name setter preserves its value");
+        grade.setRatePerKg(120);
+        check(grade.getRatePerKg() == 120, "valid tea grade rate setter updates the rate");
+    }
+
+    private static void verifyPaymentModelInvariants() {
+        Payment payment = new Payment(" P001 ", " F001 ", 125, "2024-02-29", " Cash ");
+        check("P001".equals(payment.getPaymentId()) && "F001".equals(payment.getFarmerId())
+                        && payment.getTotalAmount() == 125 && "2024-02-29".equals(payment.getDate())
+                        && "Cash".equals(payment.getMethod()),
+                "valid payment construction trims text fields");
+
+        String[] invalidRequiredText = {null, "", "  "};
+        for (String invalid : invalidRequiredText) {
+            expectIllegalArgumentException("invalid payment ID construction",
+                    () -> new Payment(invalid, "F001", 125, "2024-01-01", "Cash"));
+            expectIllegalArgumentException("invalid payment farmer ID construction",
+                    () -> new Payment("P001", invalid, 125, "2024-01-01", "Cash"));
+        }
+        double[] invalidAmounts = {0, -1, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY};
+        for (double invalidAmount : invalidAmounts) {
+            expectIllegalArgumentException("invalid payment amount construction",
+                    () -> new Payment("P001", "F001", invalidAmount, "2024-01-01", "Cash"));
+        }
+        String[] invalidDates = {null, "", "2024-2-29", "2023-02-29", "2024-02-30", " 2024-02-29"};
+        for (String invalid : invalidDates) {
+            expectIllegalArgumentException("invalid payment date construction",
+                    () -> new Payment("P001", "F001", 125, invalid, "Cash"));
+        }
+        String[] invalidMethods = {null, "", " ", "Cheque", "cash"};
+        for (String invalid : invalidMethods) {
+            expectIllegalArgumentException("invalid payment method construction",
+                    () -> new Payment("P001", "F001", 125, "2024-01-01", invalid));
+        }
+
+        expectIllegalArgumentException("invalid payment ID setter", () -> payment.setPaymentId(" "));
+        check("P001".equals(payment.getPaymentId()), "invalid payment ID setter preserves its value");
+        expectIllegalArgumentException("invalid payment farmer ID setter", () -> payment.setFarmerId(null));
+        check("F001".equals(payment.getFarmerId()), "invalid payment farmer ID setter preserves its value");
+        for (double invalidAmount : invalidAmounts) {
+            expectIllegalArgumentException("invalid payment amount setter", () -> payment.setTotalAmount(invalidAmount));
+            check(payment.getTotalAmount() == 125, "invalid payment amount setter preserves its value");
+        }
+        expectIllegalArgumentException("invalid payment date setter", () -> payment.setDate("2024-02-30"));
+        check("2024-02-29".equals(payment.getDate()), "invalid payment date setter preserves its value");
+        expectIllegalArgumentException("invalid payment method setter", () -> payment.setMethod("Cheque"));
+        check("Cash".equals(payment.getMethod()), "invalid payment method setter preserves its value");
+        payment.setMethod(" Bank Transfer ");
+        check("Bank Transfer".equals(payment.getMethod()), "valid payment method setter trims its value");
     }
 
     private static void verifyFarmerIdentityRenameAndDeletion() {
@@ -344,8 +461,8 @@ public final class LedgerControllerTest {
         returnedPayment.setPaymentId("P999");
         returnedPayment.setFarmerId("F999");
         returnedPayment.setTotalAmount(1);
-        returnedPayment.setDate("changed");
-        returnedPayment.setMethod("changed");
+        returnedPayment.setDate("2026-01-04");
+        returnedPayment.setMethod("eSewa");
         Payment storedPayment = store.getPayments().get(0);
         check("P100".equals(storedPayment.getPaymentId()) && "F100".equals(storedPayment.getFarmerId())
                         && storedPayment.getTotalAmount() == 180 && "2026-01-03".equals(storedPayment.getDate())
@@ -357,7 +474,7 @@ public final class LedgerControllerTest {
         submittedRecord.setWeightKg(7);
         submittedRecord.setFarmerId("F998");
         submittedPayment.setTotalAmount(2);
-        submittedPayment.setMethod("Changed submitted object");
+        submittedPayment.setMethod("Bank Transfer");
         check("Submitted Farmer".equals(store.findFarmer("F100").getFullName())
                         && store.getGrades()[0].getRatePerKg() == 90
                         && store.getCollectionRecords().get(0).getWeightKg() == 2

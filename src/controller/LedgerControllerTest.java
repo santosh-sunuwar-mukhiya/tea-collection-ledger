@@ -3,8 +3,14 @@ package controller;
 import model.CollectionRecord;
 import model.DataStore;
 import model.Farmer;
+import model.Payment;
 import model.SeedData;
+import model.TeaGrade;
 import model.User;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Queue;
 
 public final class LedgerControllerTest {
     private LedgerControllerTest() { }
@@ -12,6 +18,10 @@ public final class LedgerControllerTest {
     public static void main(String[] args) {
         DataStore store = new DataStore();
         SeedData.load(store);
+        verifyCollectionRecordInvariants(store);
+        verifyRecentQueueStorage();
+        verifyRecentQueueDeletionReplenishment();
+        verifyFarmerIdentityRenameAndDeletion();
         LedgerController controller = new LedgerController(store);
 
         expectSecurityException("unauthenticated farmer mutation",
@@ -21,21 +31,42 @@ public final class LedgerControllerTest {
         User admin = controller.authenticate("admin", "admin123", User.Role.ADMIN);
         check(admin != null && controller.isAuthenticated(admin), "admin login");
         check(controller.getFarmers().size() == 12, "admin can retrieve farmer list");
-        check(!controller.getCollectionRecords().isEmpty(), "admin can retrieve collection records");
+        check(controller.getCollectionRecords().size() == 56, "seed data contains 56 collection records");
         check(!controller.getPayments().isEmpty(), "admin can retrieve payments");
+        ArrayList<CollectionRecord> latest = controller.getLatestRecords(5);
+        check(latest.size() == 5 && latest.get(0).getRecordId().equals("C056")
+                        && latest.get(4).getRecordId().equals("C052"),
+                "latest records are returned newest first");
+        check(controller.getLatestRecords(0).isEmpty(), "zero latest-record count returns empty list");
+        check(controller.getLatestRecords(-3).isEmpty(), "negative latest-record count returns empty list");
+        check(controller.getLatestRecords(20).size() == 5, "latest records are capped at five");
+        latest.get(0).setWeightKg(999);
+        check(controller.getLatestRecords(1).get(0).getWeightKg() != 999,
+                "latest-record retrieval returns defensive copies");
         controller.addFarmer("F013", "Test Farmer", "9812345613", "Ilam", "2026-01-01");
         controller.updateFarmer("F013", "F014", "Updated Farmer", "9812345614", "Ilam", "2026-01-02");
         CollectionRecord adminRecord = controller.addCollection("F014", "Premium", 2, "2026-01-03");
         CollectionRecord updatedRecord = controller.updateCollection(
                 adminRecord.getRecordId(), "F014", "Grade A", 3, "2026-01-04");
         check(updatedRecord.getAmount() == 225, "admin can update an unpaid collection");
+        check(countRecentRecords(store.getRecentCollectionRecords(), updatedRecord.getRecordId()) == 1,
+                "updating a collection does not duplicate its queue entry");
         controller.deleteCollection(updatedRecord.getRecordId());
+        checkRecentQueueMatchesTail(store, "recent queue matches collection tail after controller deletion");
         CollectionRecord payableRecord = controller.addCollection("F014", "Premium", 2, "2026-01-03");
         check(controller.payFarmer("F014", "Cash").getTotalAmount() > 0, "admin can record a payment");
         expectIllegalArgumentException("paid collection cannot be changed",
                 () -> controller.updateCollection(payableRecord.getRecordId(), "F014",
                         "Grade A", 3, "2026-01-04"));
-        controller.deleteFarmer("F014");
+        int collectionCountBeforeBlockedDeletion = store.getCollectionRecords().size();
+        int paymentCountBeforeBlockedDeletion = store.getPayments().size();
+        expectIllegalArgumentExceptionMessage("collection records",
+                () -> controller.deleteFarmer("F014"));
+        check(store.findFarmer("F014") != null, "farmer with payment history remains after blocked deletion");
+        check(store.getCollectionRecords().size() == collectionCountBeforeBlockedDeletion
+                        && store.getPayments().size() == paymentCountBeforeBlockedDeletion,
+                "blocked deletion preserves collection and payment history");
+        checkRecentQueueMatchesTail(store, "recent queue remains consistent after blocked farmer deletion");
         controller.logout();
         check(!controller.isAuthenticated(admin), "logout clears session");
 
@@ -88,6 +119,313 @@ public final class LedgerControllerTest {
         System.out.println("Ledger controller checks passed.");
     }
 
+    private static void verifyFarmerIdentityRenameAndDeletion() {
+        DataStore store = new DataStore();
+        store.setGrade(0, new TeaGrade("Premium", 90));
+        store.addUser(new User("admin", "admin123", User.Role.ADMIN, null));
+        LedgerController controller = new LedgerController(store);
+        User admin = controller.authenticate("admin", "admin123", User.Role.ADMIN);
+        check(admin != null, "rename test administrator login");
+
+        controller.addFarmer("F021", "Rename Farmer", "9812345621", "Ilam", "2026-01-01");
+        controller.addFarmer("F001", "Existing Farmer", "9812345601", "Ilam", "2026-01-01");
+        User originalFarmerUser = new User("F021", "custom-password", User.Role.FARMER, "F021");
+        store.addUser(originalFarmerUser);
+        User reservedUser = new User("F030", "reserved-password", User.Role.ADMIN, null);
+        store.addUser(reservedUser);
+
+        CollectionRecord originalCollection = controller.addCollection(
+                "F021", "Premium", 2.5, "2026-02-01");
+        Payment originalPayment = controller.payFarmer("F021", "Bank Transfer");
+        expectIllegalArgumentException("duplicate farmer ID rename", () ->
+                controller.updateFarmer("F021", "F001", "Rename Farmer", "9812345621",
+                        "Ilam", "2026-01-01"));
+        expectIllegalArgumentException("reserved username rename", () ->
+                controller.updateFarmer("F021", "F030", "Rename Farmer", "9812345621",
+                        "Ilam", "2026-01-01"));
+        check("F021".equals(store.findFarmer("F021").getFarmerId()),
+                "invalid renames leave the farmer ID unchanged");
+        check("F021".equals(store.getCollectionRecords().get(0).getFarmerId())
+                        && "F021".equals(store.getPayments().get(0).getFarmerId()),
+                "invalid renames leave collection and payment references unchanged");
+        check(store.findUser("F021") == originalFarmerUser && store.findUser("F030") == reservedUser,
+                "invalid renames leave farmer and reserved accounts unchanged");
+
+        controller.updateFarmer("F021", "F020", "Rename Farmer", "9812345621",
+                "Ilam", "2026-01-01");
+        check(store.findFarmer("F021") == null && "F020".equals(store.findFarmer("F020").getFarmerId()),
+                "farmer ID rename replaces the old ID");
+        CollectionRecord renamedCollection = store.getCollectionRecords().get(0);
+        check(renamedCollection.getRecordId().equals(originalCollection.getRecordId())
+                        && "F020".equals(renamedCollection.getFarmerId()),
+                "farmer ID rename updates collection references without losing records");
+        Payment renamedPayment = controller.getPayments().get(0);
+        check("F020".equals(renamedPayment.getFarmerId()),
+                "farmer ID rename updates payment references");
+        check(renamedPayment.getPaymentId().equals(originalPayment.getPaymentId()),
+                "payment ID remains unchanged after farmer rename");
+        checkClose(renamedPayment.getTotalAmount(), originalPayment.getTotalAmount(),
+                "payment amount remains unchanged after farmer rename");
+        check(renamedPayment.getDate().equals(originalPayment.getDate()),
+                "payment date remains unchanged after farmer rename");
+        check(renamedPayment.getMethod().equals(originalPayment.getMethod()),
+                "payment method remains unchanged after farmer rename");
+        check(store.findUser("F021") == null && store.findUser("F020") != null,
+                "farmer login username follows the new ID");
+        User renamedUser = store.findUser("F020");
+        check(renamedUser.getRole() == User.Role.FARMER
+                        && "F020".equals(renamedUser.getLinkedFarmerId()),
+                "renamed login retains its role and updates its linked farmer ID");
+        check(renamedUser.passwordMatches("custom-password")
+                        && !renamedUser.passwordMatches("1234"),
+                "farmer rename preserves the existing password hash");
+        check(controller.isAuthenticated(admin), "renaming a farmer preserves the administrator session");
+        for (int i = 1; i < store.getFarmers().size(); i++) {
+            check(store.getFarmers().get(i - 1).getFarmerId()
+                            .compareToIgnoreCase(store.getFarmers().get(i).getFarmerId()) <= 0,
+                    "farmer storage remains sorted after rename");
+        }
+
+        check(!store.removeFarmer("F020"), "DataStore refuses deletion with collection or payment history");
+        check(store.findFarmer("F020") != null && store.findUser("F020") == renamedUser,
+                "DataStore blocked deletion leaves farmer and login intact");
+        expectIllegalArgumentExceptionMessage("collection records",
+                () -> controller.deleteFarmer("F020"));
+        check(store.findFarmer("F020") != null && store.getCollectionRecords().size() == 1
+                        && store.getPayments().size() == 1 && store.findUser("F020") == renamedUser,
+                "controller blocked deletion preserves farmer, login, and financial history");
+
+        controller.addFarmer("F022", "Payment History Farmer", "9812345622", "Ilam", "2026-01-01");
+        Payment paymentOnlyHistory = new Payment("P900", "F022", 125, "2026-02-02", "Cash");
+        store.addPayment(paymentOnlyHistory);
+        check(!store.removeFarmer("F022"), "DataStore refuses deletion with payment history");
+        expectIllegalArgumentExceptionMessage("payment records",
+                () -> controller.deleteFarmer("F022"));
+        check(store.findFarmer("F022") != null && store.findUser("F022") != null
+                        && store.getPayments().contains(paymentOnlyHistory),
+                "payment-history deletion block preserves farmer, login, and payment");
+
+        controller.addFarmer("F023", "Safe Delete Farmer", "9812345623", "Ilam", "2026-01-01");
+        controller.deleteFarmer("F023");
+        check(store.findFarmer("F023") == null, "farmer without financial history can be deleted");
+        check(store.findUser("F023") == null, "safe farmer deletion removes the associated login");
+    }
+
+    private static void verifyCollectionRecordInvariants(DataStore seededStore) {
+        CollectionRecord record = new CollectionRecord(
+                "C900", "F001", "Premium", 2.5, 90, "2026-02-28", false);
+        check("C900".equals(record.getRecordId()), "valid record ID is accepted");
+        checkClose(record.getAmount(), 225, "amount is calculated from weight and rate");
+        check("2026-02-28".equals(record.getDate()), "valid ISO date is accepted");
+
+        expectIllegalArgumentException("null record ID",
+                () -> new CollectionRecord(null, "F001", "Premium", 2, 90, "2026-02-28", false));
+        expectIllegalArgumentException("blank record ID",
+                () -> new CollectionRecord("  ", "F001", "Premium", 2, 90, "2026-02-28", false));
+        expectIllegalArgumentException("null farmer ID",
+                () -> new CollectionRecord("C900", null, "Premium", 2, 90, "2026-02-28", false));
+        expectIllegalArgumentException("blank farmer ID",
+                () -> new CollectionRecord("C900", " ", "Premium", 2, 90, "2026-02-28", false));
+        expectIllegalArgumentException("null grade name",
+                () -> new CollectionRecord("C900", "F001", null, 2, 90, "2026-02-28", false));
+        expectIllegalArgumentException("blank grade name",
+                () -> new CollectionRecord("C900", "F001", "\t", 2, 90, "2026-02-28", false));
+
+        double[] invalidWeights = {0, -1, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY};
+        for (double invalidWeight : invalidWeights) {
+            expectIllegalArgumentException("invalid construction weight",
+                    () -> new CollectionRecord("C900", "F001", "Premium",
+                            invalidWeight, 90, "2026-02-28", false));
+        }
+        double[] invalidRates = {0, -1, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY};
+        for (double invalidRate : invalidRates) {
+            expectIllegalArgumentException("invalid construction rate",
+                    () -> new CollectionRecord("C900", "F001", "Premium",
+                            2, invalidRate, "2026-02-28", false));
+        }
+        String[] invalidDates = {null, "", "2026-2-28", "2026-02-30", " 2026-02-28"};
+        for (String invalidDate : invalidDates) {
+            expectIllegalArgumentException("invalid construction date",
+                    () -> new CollectionRecord("C900", "F001", "Premium", 2, 90, invalidDate, false));
+        }
+
+        record.setWeightKg(3);
+        checkClose(record.getAmount(), 270, "amount recalculates after changing weight");
+        record.setRateAtTime(100);
+        checkClose(record.getAmount(), 300, "amount recalculates after changing recorded rate");
+        for (double invalidWeight : invalidWeights) {
+            expectIllegalArgumentException("invalid weight setter",
+                    () -> record.setWeightKg(invalidWeight));
+            checkClose(record.getWeightKg(), 3, "invalid weight setter preserves previous weight");
+            checkClose(record.getAmount(), 300, "invalid weight setter preserves amount");
+        }
+        for (double invalidRate : invalidRates) {
+            expectIllegalArgumentException("invalid rate setter",
+                    () -> record.setRateAtTime(invalidRate));
+            checkClose(record.getRateAtTime(), 100, "invalid rate setter preserves previous rate");
+            checkClose(record.getAmount(), 300, "invalid rate setter preserves amount");
+        }
+        expectIllegalArgumentException("invalid farmer ID setter", () -> record.setFarmerId(" "));
+        check("F001".equals(record.getFarmerId()), "invalid farmer ID setter preserves previous value");
+        expectIllegalArgumentException("invalid grade name setter", () -> record.setGradeName(null));
+        check("Premium".equals(record.getGradeName()), "invalid grade setter preserves previous value");
+        expectIllegalArgumentException("invalid date setter", () -> record.setDate("2026-02-30"));
+        check("2026-02-28".equals(record.getDate()), "invalid date setter preserves previous value");
+        record.setDate("2024-02-29");
+        check("2024-02-29".equals(record.getDate()), "valid leap date setter is accepted");
+
+        TeaGrade currentGrade = new TeaGrade("Premium", 90);
+        CollectionRecord historicalRecord = new CollectionRecord(
+                "C901", "F001", currentGrade.getGradeName(), 2, currentGrade.getRatePerKg(),
+                "2026-02-28", false);
+        currentGrade.setRatePerKg(120);
+        checkClose(historicalRecord.getRateAtTime(), 90, "record preserves its historical rate");
+        checkClose(historicalRecord.getAmount(), 180, "historical rate determines record amount");
+
+        check(seededStore.getCollectionRecords().size() == 56, "seeded collection records remain available");
+        for (CollectionRecord seededRecord : seededStore.getCollectionRecords()) {
+            checkClose(seededRecord.getAmount(),
+                    seededRecord.getWeightKg() * seededRecord.getRateAtTime(),
+                    "seeded record amount matches its recorded weight and rate");
+        }
+    }
+
+    private static void checkClose(double actual, double expected, String name) {
+        if (Math.abs(actual - expected) > 1e-9) {
+            throw new IllegalStateException("Failed: " + name);
+        }
+    }
+
+    private static void verifyRecentQueueStorage() {
+        DataStore store = new DataStore();
+        SeedData.load(store);
+        check(store.getCollectionRecords().size() == 56, "initial collection storage contains 56 records");
+
+        Queue<CollectionRecord> initialQueue = store.getRecentCollectionRecords();
+        check(initialQueue.size() == 5, "initial recent queue contains five records");
+        String[] seededTail = {"C052", "C053", "C054", "C055", "C056"};
+        int index = 0;
+        for (CollectionRecord record : initialQueue) {
+            check(record.getRecordId().equals(seededTail[index++]), "initial queue contains seeded tail in order");
+        }
+        check(initialQueue.poll().getRecordId().equals("C052")
+                        && store.getRecentCollectionRecords().peek().getRecordId().equals("C052"),
+                "queue accessor returns an independent snapshot");
+        expectIllegalArgumentException("duplicate collection record ID",
+                () -> store.addCollectionRecord(new CollectionRecord(
+                        "C056", "F001", "Premium", 2, 90, "2026-01-05", false)));
+
+        store.addCollectionRecord(new CollectionRecord(
+                "C057", "F001", "Premium", 2, 90, "2026-01-05", false));
+        Queue<CollectionRecord> afterAdd = store.getRecentCollectionRecords();
+        check(afterAdd.size() == 5, "recent queue remains capped after adding a record");
+        String[] expectedAfterAdd = {"C053", "C054", "C055", "C056", "C057"};
+        index = 0;
+        for (CollectionRecord record : afterAdd) {
+            check(record.getRecordId().equals(expectedAfterAdd[index++]),
+                    "new record evicts the oldest and preserves queue order");
+        }
+
+        check(store.removeCollectionRecord("C055"), "individual recent record can be removed");
+        check(!containsRecord(store.getRecentCollectionRecords(), "C055"),
+                "individual removal updates recent queue");
+        checkRecentQueueMatchesTail(store, "recent queue matches collection tail after individual deletion");
+        store.removeCollectionRecordsForFarmer("F001");
+        checkRecentQueueMatchesTail(store, "recent queue matches collection tail after farmer deletion");
+        for (CollectionRecord record : store.getCollectionRecords()) {
+            check(!record.getFarmerId().equalsIgnoreCase("F001"),
+                    "farmer removal clears stored collection records");
+        }
+        for (CollectionRecord record : store.getRecentCollectionRecords()) {
+            check(!record.getFarmerId().equalsIgnoreCase("F001"),
+                    "farmer removal clears matching recent queue entries");
+        }
+    }
+
+    private static void verifyRecentQueueDeletionReplenishment() {
+        DataStore individualDeletionStore = new DataStore();
+        SeedData.load(individualDeletionStore);
+        check(individualDeletionStore.removeCollectionRecord("C056"), "delete newest individual record");
+        checkRecentQueueMatchesTail(individualDeletionStore, "queue replenishes after deleting C056");
+        checkRecordIds(individualDeletionStore.getRecentCollectionRecords(),
+                new String[]{"C051", "C052", "C053", "C054", "C055"},
+                "deleting C056 replenishes with C051 through C055");
+
+        DataStore olderDeletionStore = new DataStore();
+        SeedData.load(olderDeletionStore);
+        check(olderDeletionStore.removeCollectionRecord("C001"), "delete record outside recent queue");
+        checkRecentQueueMatchesTail(olderDeletionStore, "queue matches tail after older-record deletion");
+        checkRecordIds(olderDeletionStore.getRecentCollectionRecords(),
+                new String[]{"C052", "C053", "C054", "C055", "C056"},
+                "deleting an older record leaves the recent records unchanged");
+
+        DataStore farmerDeletionStore = new DataStore();
+        SeedData.load(farmerDeletionStore);
+        farmerDeletionStore.removeCollectionRecordsForFarmer("F001");
+        checkRecentQueueMatchesTail(farmerDeletionStore, "queue matches tail after farmer-wide deletion");
+
+        DataStore smallStore = new DataStore();
+        for (int i = 1; i <= 4; i++) {
+            smallStore.addCollectionRecord(new CollectionRecord(
+                    String.format("C%03d", i), "F001", "Premium", 2, 90, "2026-01-05", false));
+        }
+        checkRecentQueueMatchesTail(smallStore, "queue handles fewer than five records");
+        check(smallStore.getRecentCollectionRecords().size() == 4,
+                "small collection queue contains fewer than five records");
+        for (int i = 1; i <= 4; i++) {
+            check(smallStore.removeCollectionRecord(String.format("C%03d", i)),
+                    "delete record from small collection");
+            checkRecentQueueMatchesTail(smallStore, "queue matches tail after small-collection deletion");
+        }
+        check(smallStore.getRecentCollectionRecords().isEmpty(),
+                "deleting all records leaves an empty recent queue");
+    }
+
+    private static void checkRecentQueueMatchesTail(DataStore store, String name) {
+        ArrayList<CollectionRecord> collectionRecords = new ArrayList<>(store.getCollectionRecords());
+        Queue<CollectionRecord> recentRecords = store.getRecentCollectionRecords();
+        int expectedSize = Math.min(5, collectionRecords.size());
+        check(recentRecords.size() == expectedSize, name + " (size)");
+        int firstRecentIndex = collectionRecords.size() - expectedSize;
+        int index = firstRecentIndex;
+        for (CollectionRecord recentRecord : recentRecords) {
+            check(recentRecord.getRecordId().equals(collectionRecords.get(index++).getRecordId()),
+                    name + " (insertion order)");
+        }
+        check(recentQueueHasUniqueIds(recentRecords), name + " (no duplicate records)");
+    }
+
+    private static boolean recentQueueHasUniqueIds(Queue<CollectionRecord> records) {
+        HashSet<String> recordIds = new HashSet<>();
+        for (CollectionRecord record : records) {
+            if (!recordIds.add(record.getRecordId())) return false;
+        }
+        return true;
+    }
+
+    private static void checkRecordIds(Queue<CollectionRecord> records, String[] expectedIds, String name) {
+        check(records.size() == expectedIds.length, name + " (size)");
+        int index = 0;
+        for (CollectionRecord record : records) {
+            check(record.getRecordId().equals(expectedIds[index++]), name + " (order)");
+        }
+    }
+
+    private static boolean containsRecord(Queue<CollectionRecord> records, String recordId) {
+        for (CollectionRecord record : records) {
+            if (record.getRecordId().equals(recordId)) return true;
+        }
+        return false;
+    }
+
+    private static int countRecentRecords(Queue<CollectionRecord> records, String recordId) {
+        int count = 0;
+        for (CollectionRecord record : records) {
+            if (record.getRecordId().equals(recordId)) count++;
+        }
+        return count;
+    }
+
     private static void expectSecurityException(String name, Runnable operation) {
         try {
             operation.run();
@@ -104,6 +442,17 @@ public final class LedgerControllerTest {
             return;
         }
         throw new IllegalStateException("Failed: " + name);
+    }
+
+    private static void expectIllegalArgumentExceptionMessage(String messageFragment, Runnable operation) {
+        try {
+            operation.run();
+        } catch (IllegalArgumentException exception) {
+            check(exception.getMessage() != null && exception.getMessage().contains(messageFragment),
+                    "exception explains deletion block: " + messageFragment);
+            return;
+        }
+        throw new IllegalStateException("Failed: expected IllegalArgumentException containing " + messageFragment);
     }
 
     private static void check(boolean condition, String name) {

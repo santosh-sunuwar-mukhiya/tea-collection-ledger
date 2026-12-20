@@ -5,7 +5,7 @@ import model.Farmer;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedList;
+import java.util.List;
 
 public final class AlgorithmsTest {
     private AlgorithmsTest() { }
@@ -29,7 +29,7 @@ public final class AlgorithmsTest {
                 "bubble quantity descending");
         check(farmers.get(0).getFarmerId().equals("F001"), "bubble sort leaves source unchanged");
 
-        LinkedList<CollectionRecord> records = new LinkedList<>();
+        List<CollectionRecord> records = new ArrayList<>();
         records.add(new CollectionRecord("C002", "F001", "Grade A", 5, 75, "2026-02-02", false));
         records.add(new CollectionRecord("C001", "F002", "Premium", 8, 90, "2026-02-01", true));
         check(Algorithms.linearSearchRecordsByDate(records, "2026-02-01").size() == 1, "linear date search");
@@ -43,7 +43,7 @@ public final class AlgorithmsTest {
                 "merge amount sort");
         check(Algorithms.mergeSortRecords(records, "amount", false).get(0).getRecordId().equals("C001"),
                 "merge amount descending");
-        check(records.getFirst().getRecordId().equals("C002"), "sort leaves source unchanged");
+        check(records.get(0).getRecordId().equals("C002"), "sort leaves source unchanged");
         System.out.println("Algorithm checks passed.");
     }
 

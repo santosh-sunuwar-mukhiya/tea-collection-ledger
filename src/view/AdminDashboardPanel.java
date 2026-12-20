@@ -310,11 +310,16 @@ public class AdminDashboardPanel extends JPanel {
             Farmer selected = selectedFarmer();
             if (selected == null) return;
             int choice = JOptionPane.showConfirmDialog(this,
-                    "Delete " + selected.getFullName() + " and their collection records?",
+                    "Delete " + selected.getFullName()
+                            + "? Farmers with collection or payment history cannot be deleted.",
                     "Confirm farmer deletion", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
             if (choice == JOptionPane.YES_OPTION) {
-                controller.deleteFarmer(selected.getFarmerId());
-                reload();
+                try {
+                    controller.deleteFarmer(selected.getFarmerId());
+                    reload();
+                } catch (IllegalArgumentException exception) {
+                    showError(this, exception);
+                }
             }
         }
 

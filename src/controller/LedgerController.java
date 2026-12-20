@@ -11,7 +11,8 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedList;
+import java.util.List;
+import java.util.Queue;
 
 public class LedgerController {
     private final DataStore store;
@@ -42,9 +43,9 @@ public class LedgerController {
         return copyFarmers(store.getFarmers());
     }
 
-    public LinkedList<CollectionRecord> getCollectionRecords() {
+    public List<CollectionRecord> getCollectionRecords() {
         requireAdmin();
-        LinkedList<CollectionRecord> records = new LinkedList<>();
+        ArrayList<CollectionRecord> records = new ArrayList<>();
         for (CollectionRecord record : store.getCollectionRecords()) records.add(copyRecord(record));
         return records;
     }
@@ -86,32 +87,44 @@ public class LedgerController {
     public void updateFarmer(String originalId, String farmerId, String name, String phone,
                              String village, String joinedDate) {
         requireAdmin();
+        requireText(originalId, "Original farmer ID");
         validateFarmer(farmerId, name, phone, village, joinedDate);
+        Farmer existing = store.findFarmer(originalId);
+        if (existing == null) throw new IllegalArgumentException("Farmer was not found.");
+
+        String originalFarmerId = existing.getFarmerId();
         String normalizedId = farmerId.trim().toUpperCase();
-        if (!originalId.equalsIgnoreCase(normalizedId)
+        boolean renamed = !originalFarmerId.equalsIgnoreCase(normalizedId);
+        if (renamed
                 && (store.hasFarmerId(normalizedId) || store.findUser(normalizedId) != null)) {
             throw new IllegalArgumentException("Farmer ID already exists or is reserved.");
         }
         Farmer updated = new Farmer(normalizedId, name.trim(), phone.trim(), village.trim(), joinedDate.trim());
-        if (!store.updateFarmer(originalId, updated)) throw new IllegalArgumentException("Farmer was not found.");
-        if (!originalId.equalsIgnoreCase(updated.getFarmerId())) {
-            User oldUser = store.findUser(originalId);
-            store.removeUser(originalId);
-            if (oldUser != null) {
-                User renamedUser = oldUser.withIdentity(updated.getFarmerId(), updated.getFarmerId());
-                store.addUser(renamedUser);
-                if (authenticatedUser == oldUser) authenticatedUser = renamedUser;
+        User previousFarmerUser = renamed ? store.findUser(originalFarmerId) : null;
+        if (!store.updateFarmer(originalFarmerId, updated)) {
+            if (store.findFarmer(originalFarmerId) == null) {
+                throw new IllegalArgumentException("Farmer was not found.");
             }
-            for (CollectionRecord record : store.getCollectionRecords()) {
-                if (record.getFarmerId().equalsIgnoreCase(originalId)) record.setFarmerId(updated.getFarmerId());
-            }
+            throw new IllegalArgumentException("Farmer ID already exists or is reserved.");
+        }
+        if (authenticatedUser == previousFarmerUser && previousFarmerUser != null) {
+            authenticatedUser = store.findUser(normalizedId);
         }
     }
 
     public void deleteFarmer(String farmerId) {
         requireAdmin();
-        if (!store.removeFarmer(farmerId)) throw new IllegalArgumentException("Farmer was not found.");
-        store.removeCollectionRecordsForFarmer(farmerId);
+        Farmer farmer = store.findFarmer(farmerId);
+        if (farmer == null) throw new IllegalArgumentException("Farmer was not found.");
+        if (store.hasCollectionRecordsForFarmer(farmer.getFarmerId())) {
+            throw new IllegalArgumentException("Farmer cannot be deleted because collection records exist.");
+        }
+        if (store.hasPaymentsForFarmer(farmer.getFarmerId())) {
+            throw new IllegalArgumentException("Farmer cannot be deleted because payment records exist.");
+        }
+        if (!store.removeFarmer(farmer.getFarmerId())) {
+            throw new IllegalArgumentException("Farmer was not found.");
+        }
     }
 
     public void updateGradeRate(String gradeName, double rate) {
@@ -298,9 +311,11 @@ public class LedgerController {
 
     public ArrayList<CollectionRecord> getLatestRecords(int count) {
         requireAdmin();
-        LinkedList<CollectionRecord> records = store.getCollectionRecords();
+        int requestedCount = Math.max(0, Math.min(count, 5));
+        Queue<CollectionRecord> recentRecords = store.getRecentCollectionRecords();
+        ArrayList<CollectionRecord> records = new ArrayList<>(recentRecords);
         ArrayList<CollectionRecord> latest = new ArrayList<>();
-        for (int i = records.size() - 1; i >= 0 && latest.size() < count; i--) {
+        for (int i = records.size() - 1; i >= 0 && latest.size() < requestedCount; i--) {
             latest.add(copyRecord(records.get(i)));
         }
         return latest;

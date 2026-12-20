@@ -5,7 +5,7 @@ import model.Farmer;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedList;
+import java.util.List;
 import java.util.Locale;
 
 public final class Algorithms {
@@ -23,7 +23,7 @@ public final class Algorithms {
 
     // Scans every record and returns records whose ISO date matches exactly.
     public static ArrayList<CollectionRecord> linearSearchRecordsByDate(
-            LinkedList<CollectionRecord> records, String date) {
+            List<CollectionRecord> records, String date) {
         ArrayList<CollectionRecord> matches = new ArrayList<>();
         for (CollectionRecord record : records) {
             if (record.getDate().equals(date)) matches.add(record);
@@ -90,7 +90,7 @@ public final class Algorithms {
 
     // Copies the records, recursively divides them, and merges sorted halves by the chosen field.
     public static ArrayList<CollectionRecord> mergeSortRecords(
-            LinkedList<CollectionRecord> records, String field, boolean ascending) {
+            List<CollectionRecord> records, String field, boolean ascending) {
         ArrayList<CollectionRecord> copy = new ArrayList<>(records);
         return mergeSort(copy, field, ascending);
     }

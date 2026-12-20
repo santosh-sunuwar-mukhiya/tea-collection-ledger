@@ -130,13 +130,7 @@ public class LedgerController {
     public void updateGradeRate(String gradeName, double rate) {
         requireAdmin();
         if (!Double.isFinite(rate) || rate <= 0) throw new IllegalArgumentException("Rate must be a positive number.");
-        for (TeaGrade grade : store.getGrades()) {
-            if (grade.getGradeName().equals(gradeName)) {
-                grade.setRatePerKg(rate);
-                return;
-            }
-        }
-        throw new IllegalArgumentException("Tea grade was not found.");
+        if (!store.updateGradeRate(gradeName, rate)) throw new IllegalArgumentException("Tea grade was not found.");
     }
 
     public double getRate(String gradeName) {
@@ -175,12 +169,13 @@ public class LedgerController {
                 if (record.isPaid()) {
                     throw new IllegalArgumentException("Paid collection records cannot be changed.");
                 }
-                record.setFarmerId(farmerId);
-                record.setGradeName(gradeName);
-                record.setWeightKg(weight);
-                record.setRateAtTime(rate);
-                record.setDate(date.trim());
-                return copyRecord(record);
+                CollectionRecord updated = new CollectionRecord(recordId, farmerId, gradeName,
+                        weight, rate, date.trim(), false);
+                CollectionRecord storedUpdate = store.updateUnpaidCollectionRecord(updated);
+                if (storedUpdate == null) {
+                    throw new IllegalArgumentException("Paid collection records cannot be changed.");
+                }
+                return storedUpdate;
             }
         }
         throw new IllegalArgumentException("Collection record was not found.");
@@ -197,14 +192,8 @@ public class LedgerController {
         if (!"Cash".equals(method) && !"Bank Transfer".equals(method) && !"eSewa".equals(method)) {
             throw new IllegalArgumentException("Choose a valid payment method.");
         }
-        double total = 0;
-        for (CollectionRecord record : store.getCollectionRecords()) {
-            if (record.getFarmerId().equalsIgnoreCase(farmerId) && !record.isPaid()) total += record.getAmount();
-        }
+        double total = store.markUnpaidCollectionRecordsPaid(farmerId);
         if (total <= 0) throw new IllegalArgumentException("This farmer has no unpaid balance.");
-        for (CollectionRecord record : store.getCollectionRecords()) {
-            if (record.getFarmerId().equalsIgnoreCase(farmerId) && !record.isPaid()) record.setPaid(true);
-        }
         Payment payment = new Payment(String.format("P%03d", store.nextPaymentNumber()),
                 farmerId, total, LocalDate.now().toString(), method);
         store.addPayment(payment);

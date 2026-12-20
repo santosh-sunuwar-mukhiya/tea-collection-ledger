@@ -19,6 +19,8 @@ public final class LedgerControllerTest {
         DataStore store = new DataStore();
         SeedData.load(store);
         verifyCollectionRecordInvariants(store);
+        verifyDataStoreDefensiveCopies();
+        verifyControlledMutations();
         verifyRecentQueueStorage();
         verifyRecentQueueDeletionReplenishment();
         verifyFarmerIdentityRenameAndDeletion();
@@ -202,7 +204,10 @@ public final class LedgerControllerTest {
         expectIllegalArgumentExceptionMessage("payment records",
                 () -> controller.deleteFarmer("F022"));
         check(store.findFarmer("F022") != null && store.findUser("F022") != null
-                        && store.getPayments().contains(paymentOnlyHistory),
+                        && store.getPayments().stream().anyMatch(storedPayment ->
+                                storedPayment.getPaymentId().equals(paymentOnlyHistory.getPaymentId())
+                                        && storedPayment.getFarmerId().equals(paymentOnlyHistory.getFarmerId())
+                                        && storedPayment.getTotalAmount() == paymentOnlyHistory.getTotalAmount()),
                 "payment-history deletion block preserves farmer, login, and payment");
 
         controller.addFarmer("F023", "Safe Delete Farmer", "9812345623", "Ilam", "2026-01-01");
@@ -288,6 +293,137 @@ public final class LedgerControllerTest {
                     seededRecord.getWeightKg() * seededRecord.getRateAtTime(),
                     "seeded record amount matches its recorded weight and rate");
         }
+    }
+
+    private static void verifyDataStoreDefensiveCopies() {
+        DataStore store = new DataStore();
+        Farmer submittedFarmer = new Farmer("F100", "Submitted Farmer", "9812345600",
+                "Ilam", "2026-01-01");
+        TeaGrade submittedGrade = new TeaGrade("Premium", 90);
+        CollectionRecord submittedRecord = new CollectionRecord(
+                "C100", "F100", "Premium", 2, 90, "2026-01-02", false);
+        Payment submittedPayment = new Payment("P100", "F100", 180, "2026-01-03", "Cash");
+        store.addFarmer(submittedFarmer);
+        store.setGrade(0, submittedGrade);
+        store.addCollectionRecord(submittedRecord);
+        store.addPayment(submittedPayment);
+
+        Farmer returnedFarmer = store.getFarmers().get(0);
+        returnedFarmer.setFullName("Changed copy");
+        check("Submitted Farmer".equals(store.findFarmer("F100").getFullName()),
+                "farmer getter returns independent objects");
+        Farmer foundFarmer = store.findFarmer("F100");
+        foundFarmer.setFullName("Changed find result");
+        check("Submitted Farmer".equals(store.findFarmer("F100").getFullName()),
+                "findFarmer returns an independent object");
+
+        TeaGrade returnedGrade = store.getGrades()[0];
+        returnedGrade.setRatePerKg(1);
+        check(store.getGrades()[0].getRatePerKg() == 90, "grade getter returns independent objects");
+
+        CollectionRecord returnedRecord = store.getCollectionRecords().get(0);
+        returnedRecord.setWeightKg(9);
+        returnedRecord.setRateAtTime(99);
+        returnedRecord.setFarmerId("F999");
+        returnedRecord.setPaid(true);
+        CollectionRecord storedRecord = store.getCollectionRecords().get(0);
+        check(storedRecord.getWeightKg() == 2 && storedRecord.getRateAtTime() == 90
+                        && "F100".equals(storedRecord.getFarmerId()) && !storedRecord.isPaid(),
+                "collection getter returns independent objects");
+
+        Queue<CollectionRecord> returnedRecent = store.getRecentCollectionRecords();
+        returnedRecent.peek().setWeightKg(8);
+        returnedRecent.clear();
+        check(store.getRecentCollectionRecords().size() == 1
+                        && store.getRecentCollectionRecords().peek().getWeightKg() == 2
+                        && store.getCollectionRecords().get(0).getWeightKg() == 2,
+                "recent queue structure and records are independent copies");
+
+        Payment returnedPayment = store.getPayments().get(0);
+        returnedPayment.setPaymentId("P999");
+        returnedPayment.setFarmerId("F999");
+        returnedPayment.setTotalAmount(1);
+        returnedPayment.setDate("changed");
+        returnedPayment.setMethod("changed");
+        Payment storedPayment = store.getPayments().get(0);
+        check("P100".equals(storedPayment.getPaymentId()) && "F100".equals(storedPayment.getFarmerId())
+                        && storedPayment.getTotalAmount() == 180 && "2026-01-03".equals(storedPayment.getDate())
+                        && "Cash".equals(storedPayment.getMethod()),
+                "payment getter returns independent objects");
+
+        submittedFarmer.setFullName("Changed submitted object");
+        submittedGrade.setRatePerKg(2);
+        submittedRecord.setWeightKg(7);
+        submittedRecord.setFarmerId("F998");
+        submittedPayment.setTotalAmount(2);
+        submittedPayment.setMethod("Changed submitted object");
+        check("Submitted Farmer".equals(store.findFarmer("F100").getFullName())
+                        && store.getGrades()[0].getRatePerKg() == 90
+                        && store.getCollectionRecords().get(0).getWeightKg() == 2
+                        && "F100".equals(store.getCollectionRecords().get(0).getFarmerId())
+                        && store.getPayments().get(0).getTotalAmount() == 180
+                        && "Cash".equals(store.getPayments().get(0).getMethod()),
+                "DataStore copies mutable objects when they are inserted");
+    }
+
+    private static void verifyControlledMutations() {
+        DataStore store = new DataStore();
+        store.setGrade(0, new TeaGrade("Premium", 90));
+        store.addUser(new User("admin", "admin123", User.Role.ADMIN, null));
+        LedgerController controller = new LedgerController(store);
+        check(controller.authenticate("admin", "admin123", User.Role.ADMIN) != null,
+                "controlled-mutation administrator login");
+        controller.addFarmer("F101", "Mutation Farmer", "9812345601", "Ilam", "2026-01-01");
+
+        CollectionRecord historicalRecord = controller.addCollection(
+                "F101", "Premium", 2, "2026-01-02");
+        controller.updateGradeRate("Premium", 100);
+        check(controller.getRate("Premium") == 100
+                        && store.getCollectionRecords().get(0).getRateAtTime() == 90,
+                "grade-rate updates preserve historical collection rates");
+        expectIllegalArgumentException("DataStore rejects an invalid grade rate",
+                () -> store.updateGradeRate("Premium", 0));
+        check(store.getGrades()[0].getRatePerKg() == 100,
+                "invalid grade-rate updates preserve the current rate");
+
+        CollectionRecord editedRecord = controller.addCollection(
+                "F101", "Premium", 1, "2026-01-03");
+        CollectionRecord updatedRecord = controller.updateCollection(
+                editedRecord.getRecordId(), "F101", "Premium", 3, "2026-01-04");
+        check(updatedRecord.getWeightKg() == 3 && updatedRecord.getRateAtTime() == 100
+                        && updatedRecord.getAmount() == 300
+                        && store.getCollectionRecords().get(1).getAmount() == 300,
+                "controlled collection updates store weight times its recorded rate");
+        check(countRecentRecords(store.getRecentCollectionRecords(), editedRecord.getRecordId()) == 1,
+                "controlled collection update keeps the recent queue entry consistent");
+
+        Payment payment = controller.payFarmer("F101", "Cash");
+        check(payment.getTotalAmount() == 480
+                        && store.getCollectionRecords().stream().allMatch(CollectionRecord::isPaid),
+                "payment processing marks all unpaid stored records paid and totals their amounts");
+        checkRecentQueueMatchesTail(store, "recent queue remains correct after payment");
+        check(store.getPayments().size() == 1
+                        && store.getPayments().get(0).getTotalAmount() == payment.getTotalAmount(),
+                "payment processing retains independent historical details");
+
+        controller.updateFarmer("F101", "F102", "Renamed Farmer", "9812345602",
+                "Ilam", "2026-01-05");
+        check(store.findFarmer("F102") != null && store.findFarmer("F101") == null
+                        && store.getCollectionRecords().stream()
+                                .allMatch(record -> "F102".equals(record.getFarmerId()))
+                        && store.getPayments().get(0).getFarmerId().equals("F102")
+                        && store.getRecentCollectionRecords().stream()
+                                .allMatch(record -> "F102".equals(record.getFarmerId())),
+                "farmer renaming updates collection, payment and recent-queue relationships");
+        check(store.getPayments().get(0).getPaymentId().equals(payment.getPaymentId())
+                        && store.getPayments().get(0).getTotalAmount() == payment.getTotalAmount()
+                        && store.getPayments().get(0).getDate().equals(payment.getDate())
+                        && store.getPayments().get(0).getMethod().equals(payment.getMethod()),
+                "farmer renaming preserves payment history details");
+        check(store.getRecentCollectionRecords().size() == 2
+                        && historicalRecord.getRateAtTime() == 90,
+                "controlled mutations preserve historical rates and recent queue contents");
+        checkRecentQueueMatchesTail(store, "recent queue remains correct after farmer rename");
     }
 
     private static void checkClose(double actual, double expected, String name) {

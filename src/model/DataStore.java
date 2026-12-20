@@ -16,22 +16,56 @@ public class DataStore {
     private final ArrayList<Payment> payments = new ArrayList<>();
     private final HashMap<String, User> users = new HashMap<>();
 
-    public TeaGrade[] getGrades() { return grades.clone(); }
-    public ArrayList<Farmer> getFarmers() { return new ArrayList<>(farmers); }
-    public List<CollectionRecord> getCollectionRecords() { return new ArrayList<>(collectionRecords); }
-    public Queue<CollectionRecord> getRecentCollectionRecords() {
-        return new LinkedList<>(recentCollectionRecords);
+    public TeaGrade[] getGrades() {
+        TeaGrade[] copies = new TeaGrade[grades.length];
+        for (int i = 0; i < grades.length; i++) {
+            if (grades[i] != null) copies[i] = copyGrade(grades[i]);
+        }
+        return copies;
     }
-    public ArrayList<Payment> getPayments() { return new ArrayList<>(payments); }
+    public ArrayList<Farmer> getFarmers() {
+        ArrayList<Farmer> copies = new ArrayList<>(farmers.size());
+        for (Farmer farmer : farmers) copies.add(copyFarmer(farmer));
+        return copies;
+    }
+    public List<CollectionRecord> getCollectionRecords() {
+        ArrayList<CollectionRecord> copies = new ArrayList<>(collectionRecords.size());
+        for (CollectionRecord record : collectionRecords) copies.add(copyRecord(record));
+        return copies;
+    }
+    public Queue<CollectionRecord> getRecentCollectionRecords() {
+        Queue<CollectionRecord> copies = new LinkedList<>();
+        for (CollectionRecord record : recentCollectionRecords) copies.add(copyRecord(record));
+        return copies;
+    }
+    public ArrayList<Payment> getPayments() {
+        ArrayList<Payment> copies = new ArrayList<>(payments.size());
+        for (Payment payment : payments) copies.add(copyPayment(payment));
+        return copies;
+    }
     public HashMap<String, User> getUsers() { return new HashMap<>(users); }
 
-    public void setGrade(int index, TeaGrade grade) { grades[index] = grade; }
+    public void setGrade(int index, TeaGrade grade) { grades[index] = grade == null ? null : copyGrade(grade); }
+    public boolean updateGradeRate(String gradeName, double rate) {
+        if (!Double.isFinite(rate) || rate <= 0) {
+            throw new IllegalArgumentException("Rate must be a positive number.");
+        }
+        for (TeaGrade grade : grades) {
+            if (grade != null && grade.getGradeName().equals(gradeName)) {
+                grade.setRatePerKg(rate);
+                return true;
+            }
+        }
+        return false;
+    }
     public void addFarmer(Farmer farmer) {
+        Farmer storedFarmer = copyFarmer(farmer);
         int index = 0;
-        while (index < farmers.size() && farmers.get(index).getFarmerId().compareToIgnoreCase(farmer.getFarmerId()) < 0) {
+        while (index < farmers.size()
+                && farmers.get(index).getFarmerId().compareToIgnoreCase(storedFarmer.getFarmerId()) < 0) {
             index++;
         }
-        farmers.add(index, farmer);
+        farmers.add(index, storedFarmer);
     }
     public boolean hasFarmerId(String farmerId) {
         for (Farmer farmer : farmers) {
@@ -40,10 +74,8 @@ public class DataStore {
         return false;
     }
     public Farmer findFarmer(String farmerId) {
-        for (Farmer farmer : farmers) {
-            if (farmer.getFarmerId().equalsIgnoreCase(farmerId)) return farmer;
-        }
-        return null;
+        Farmer farmer = findFarmerInternal(farmerId);
+        return farmer == null ? null : copyFarmer(farmer);
     }
     public boolean hasCollectionRecordsForFarmer(String farmerId) {
         for (CollectionRecord record : collectionRecords) {
@@ -58,7 +90,7 @@ public class DataStore {
         return false;
     }
     public boolean updateFarmer(String farmerId, Farmer updated) {
-        Farmer existing = findFarmer(farmerId);
+        Farmer existing = findFarmerInternal(farmerId);
         if (existing == null) return false;
 
         String oldFarmerId = existing.getFarmerId();
@@ -90,7 +122,7 @@ public class DataStore {
         return true;
     }
     public boolean removeFarmer(String farmerId) {
-        Farmer farmer = findFarmer(farmerId);
+        Farmer farmer = findFarmerInternal(farmerId);
         if (farmer == null || hasCollectionRecordsForFarmer(farmer.getFarmerId())
                 || hasPaymentsForFarmer(farmer.getFarmerId())) return false;
         farmers.remove(farmer);
@@ -106,9 +138,41 @@ public class DataStore {
         if (hasRecordId(record.getRecordId())) {
             throw new IllegalArgumentException("Collection record ID already exists.");
         }
-        collectionRecords.add(record);
-        recentCollectionRecords.add(record);
+        CollectionRecord storedRecord = copyRecord(record);
+        collectionRecords.add(storedRecord);
+        recentCollectionRecords.add(storedRecord);
         if (recentCollectionRecords.size() > 5) recentCollectionRecords.poll();
+    }
+    public CollectionRecord updateUnpaidCollectionRecord(CollectionRecord updated) {
+        CollectionRecord validatedCopy = copyRecord(updated);
+        for (CollectionRecord record : collectionRecords) {
+            if (record.getRecordId().equals(updated.getRecordId())) {
+                if (record.isPaid()) return null;
+                record.setFarmerId(validatedCopy.getFarmerId());
+                record.setGradeName(validatedCopy.getGradeName());
+                record.setWeightKg(validatedCopy.getWeightKg());
+                record.setRateAtTime(validatedCopy.getRateAtTime());
+                record.setDate(validatedCopy.getDate());
+                return copyRecord(record);
+            }
+        }
+        return null;
+    }
+    public double markUnpaidCollectionRecordsPaid(String farmerId) {
+        double total = 0;
+        for (CollectionRecord record : collectionRecords) {
+            if (record.getFarmerId().equalsIgnoreCase(farmerId) && !record.isPaid()) {
+                total += record.getAmount();
+            }
+        }
+        if (total > 0) {
+            for (CollectionRecord record : collectionRecords) {
+                if (record.getFarmerId().equalsIgnoreCase(farmerId) && !record.isPaid()) {
+                    record.setPaid(true);
+                }
+            }
+        }
+        return total;
     }
     public boolean removeCollectionRecord(String recordId) {
         boolean removed = collectionRecords.removeIf(record -> record.getRecordId().equals(recordId));
@@ -119,7 +183,7 @@ public class DataStore {
         collectionRecords.removeIf(record -> record.getFarmerId().equalsIgnoreCase(farmerId));
         rebuildRecentCollectionQueue();
     }
-    public void addPayment(Payment payment) { payments.add(payment); }
+    public void addPayment(Payment payment) { payments.add(copyPayment(payment)); }
     public long nextRecordNumber() {
         long candidate = collectionRecords.size() + 1L;
         while (hasRecordId(String.format("C%03d", candidate))) candidate++;
@@ -132,6 +196,32 @@ public class DataStore {
             if (record.getRecordId().equals(recordId)) return true;
         }
         return false;
+    }
+
+    private Farmer findFarmerInternal(String farmerId) {
+        for (Farmer farmer : farmers) {
+            if (farmer.getFarmerId().equalsIgnoreCase(farmerId)) return farmer;
+        }
+        return null;
+    }
+
+    private Farmer copyFarmer(Farmer farmer) {
+        return new Farmer(farmer.getFarmerId(), farmer.getFullName(), farmer.getPhone(),
+                farmer.getVillageWard(), farmer.getJoinedDate());
+    }
+
+    private TeaGrade copyGrade(TeaGrade grade) {
+        return new TeaGrade(grade.getGradeName(), grade.getRatePerKg());
+    }
+
+    private CollectionRecord copyRecord(CollectionRecord record) {
+        return new CollectionRecord(record.getRecordId(), record.getFarmerId(), record.getGradeName(),
+                record.getWeightKg(), record.getRateAtTime(), record.getDate(), record.isPaid());
+    }
+
+    private Payment copyPayment(Payment payment) {
+        return new Payment(payment.getPaymentId(), payment.getFarmerId(), payment.getTotalAmount(),
+                payment.getDate(), payment.getMethod());
     }
 
     private void rebuildRecentCollectionQueue() {

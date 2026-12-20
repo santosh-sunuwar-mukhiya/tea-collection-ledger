@@ -183,7 +183,13 @@ public class LedgerController {
 
     public void deleteCollection(String recordId) {
         requireAdmin();
-        if (!store.removeCollectionRecord(recordId)) throw new IllegalArgumentException("Collection record was not found.");
+        try {
+            if (!store.removeCollectionRecord(recordId)) {
+                throw new IllegalArgumentException("Collection record was not found.");
+            }
+        } catch (IllegalStateException exception) {
+            throw new IllegalArgumentException(exception.getMessage(), exception);
+        }
     }
 
     public Payment payFarmer(String farmerId, String method) {

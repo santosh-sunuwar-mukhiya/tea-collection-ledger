@@ -175,13 +175,19 @@ public class DataStore {
         return total;
     }
     public boolean removeCollectionRecord(String recordId) {
-        boolean removed = collectionRecords.removeIf(record -> record.getRecordId().equals(recordId));
-        if (removed) rebuildRecentCollectionQueue();
-        return removed;
-    }
-    public void removeCollectionRecordsForFarmer(String farmerId) {
-        collectionRecords.removeIf(record -> record.getFarmerId().equalsIgnoreCase(farmerId));
-        rebuildRecentCollectionQueue();
+        for (int i = 0; i < collectionRecords.size(); i++) {
+            CollectionRecord record = collectionRecords.get(i);
+            if (record.getRecordId().equals(recordId)) {
+                if (record.isPaid()) {
+                    throw new IllegalStateException(
+                            "Paid collection records cannot be deleted because they are part of financial history.");
+                }
+                collectionRecords.remove(i);
+                rebuildRecentCollectionQueue();
+                return true;
+            }
+        }
+        return false;
     }
     public void addPayment(Payment payment) { payments.add(copyPayment(payment)); }
     public long nextRecordNumber() {

@@ -23,6 +23,7 @@ public final class LedgerControllerTest {
         verifyControlledMutations();
         verifyRecentQueueStorage();
         verifyRecentQueueDeletionReplenishment();
+        verifyCollectionDeletionProtection();
         verifyFarmerIdentityRenameAndDeletion();
         LedgerController controller = new LedgerController(store);
 
@@ -466,16 +467,6 @@ public final class LedgerControllerTest {
         check(!containsRecord(store.getRecentCollectionRecords(), "C055"),
                 "individual removal updates recent queue");
         checkRecentQueueMatchesTail(store, "recent queue matches collection tail after individual deletion");
-        store.removeCollectionRecordsForFarmer("F001");
-        checkRecentQueueMatchesTail(store, "recent queue matches collection tail after farmer deletion");
-        for (CollectionRecord record : store.getCollectionRecords()) {
-            check(!record.getFarmerId().equalsIgnoreCase("F001"),
-                    "farmer removal clears stored collection records");
-        }
-        for (CollectionRecord record : store.getRecentCollectionRecords()) {
-            check(!record.getFarmerId().equalsIgnoreCase("F001"),
-                    "farmer removal clears matching recent queue entries");
-        }
     }
 
     private static void verifyRecentQueueDeletionReplenishment() {
@@ -489,16 +480,11 @@ public final class LedgerControllerTest {
 
         DataStore olderDeletionStore = new DataStore();
         SeedData.load(olderDeletionStore);
-        check(olderDeletionStore.removeCollectionRecord("C001"), "delete record outside recent queue");
+        check(olderDeletionStore.removeCollectionRecord("C029"), "delete unpaid record outside recent queue");
         checkRecentQueueMatchesTail(olderDeletionStore, "queue matches tail after older-record deletion");
         checkRecordIds(olderDeletionStore.getRecentCollectionRecords(),
                 new String[]{"C052", "C053", "C054", "C055", "C056"},
-                "deleting an older record leaves the recent records unchanged");
-
-        DataStore farmerDeletionStore = new DataStore();
-        SeedData.load(farmerDeletionStore);
-        farmerDeletionStore.removeCollectionRecordsForFarmer("F001");
-        checkRecentQueueMatchesTail(farmerDeletionStore, "queue matches tail after farmer-wide deletion");
+                "deleting an older unpaid record leaves the recent records unchanged");
 
         DataStore smallStore = new DataStore();
         for (int i = 1; i <= 4; i++) {
@@ -515,6 +501,106 @@ public final class LedgerControllerTest {
         }
         check(smallStore.getRecentCollectionRecords().isEmpty(),
                 "deleting all records leaves an empty recent queue");
+    }
+
+    private static void verifyCollectionDeletionProtection() {
+        DataStore unpaidStore = new DataStore();
+        unpaidStore.setGrade(0, new TeaGrade("Premium", 90));
+        unpaidStore.addUser(new User("admin", "admin123", User.Role.ADMIN, null));
+        LedgerController unpaidController = new LedgerController(unpaidStore);
+        check(unpaidController.authenticate("admin", "admin123", User.Role.ADMIN) != null,
+                "deletion test administrator login");
+        unpaidController.addFarmer("F200", "Deletion Farmer", "9812345600", "Ilam", "2026-01-01");
+        CollectionRecord unpaidRecord = null;
+        for (int i = 1; i <= 6; i++) {
+            unpaidRecord = unpaidController.addCollection(
+                    "F200", "Premium", i, "2026-01-02");
+        }
+        check(unpaidRecord != null, "unpaid deletion test record created");
+        String unpaidRecordId = unpaidRecord.getRecordId();
+        unpaidController.deleteCollection(unpaidRecordId);
+        check(unpaidStore.getCollectionRecords().size() == 5
+                        && unpaidStore.getCollectionRecords().stream().noneMatch(record ->
+                                record.getRecordId().equals(unpaidRecordId)),
+                "controller deletes an unpaid collection record");
+        checkRecentQueueMatchesTail(unpaidStore, "unpaid deletion replenishes the recent queue");
+        checkRecordIds(unpaidStore.getRecentCollectionRecords(),
+                new String[]{"C001", "C002", "C003", "C004", "C005"},
+                "unpaid deletion leaves the latest remaining records in the queue");
+
+        Queue<CollectionRecord> queueBeforeMissing = unpaidStore.getRecentCollectionRecords();
+        int countBeforeMissing = unpaidStore.getCollectionRecords().size();
+        expectIllegalArgumentExceptionMessage("not found",
+                () -> unpaidController.deleteCollection("C999"));
+        check(unpaidStore.getCollectionRecords().size() == countBeforeMissing
+                        && sameRecordIds(queueBeforeMissing, unpaidStore.getRecentCollectionRecords()),
+                "missing-record deletion preserves collection storage and recent queue");
+
+        DataStore paidControllerStore = new DataStore();
+        paidControllerStore.setGrade(0, new TeaGrade("Premium", 90));
+        paidControllerStore.addUser(new User("admin", "admin123", User.Role.ADMIN, null));
+        LedgerController paidController = new LedgerController(paidControllerStore);
+        check(paidController.authenticate("admin", "admin123", User.Role.ADMIN) != null,
+                "paid deletion test administrator login");
+        paidController.addFarmer("F201", "Paid Farmer", "9812345601", "Ilam", "2026-01-01");
+        CollectionRecord paidRecord = paidController.addCollection(
+                "F201", "Premium", 2, "2026-01-03");
+        Payment payment = paidController.payFarmer("F201", "Cash");
+        Queue<CollectionRecord> queueBeforePaidDeletion =
+                paidControllerStore.getRecentCollectionRecords();
+        int countBeforePaidDeletion = paidControllerStore.getCollectionRecords().size();
+        int paymentCountBeforePaidDeletion = paidControllerStore.getPayments().size();
+        expectIllegalArgumentExceptionMessage("financial history",
+                () -> paidController.deleteCollection(paidRecord.getRecordId()));
+        CollectionRecord retainedPaidRecord = paidControllerStore.getCollectionRecords().get(0);
+        check(retainedPaidRecord.isPaid()
+                        && retainedPaidRecord.getRecordId().equals(paidRecord.getRecordId())
+                        && retainedPaidRecord.getFarmerId().equals(paidRecord.getFarmerId())
+                        && retainedPaidRecord.getGradeName().equals(paidRecord.getGradeName())
+                        && retainedPaidRecord.getWeightKg() == paidRecord.getWeightKg()
+                        && retainedPaidRecord.getRateAtTime() == paidRecord.getRateAtTime()
+                        && retainedPaidRecord.getDate().equals(paidRecord.getDate()),
+                "controller refuses paid deletion and preserves the original record");
+        check(paidControllerStore.getCollectionRecords().size() == countBeforePaidDeletion
+                        && sameRecordIds(queueBeforePaidDeletion,
+                                paidControllerStore.getRecentCollectionRecords()),
+                "controller paid-deletion failure preserves collection count and queue");
+        check(paidControllerStore.getPayments().size() == paymentCountBeforePaidDeletion
+                        && paidControllerStore.getPayments().get(0).getPaymentId().equals(payment.getPaymentId())
+                        && paidControllerStore.getPayments().get(0).getTotalAmount() == payment.getTotalAmount()
+                        && paidControllerStore.getPayments().get(0).getFarmerId().equals(payment.getFarmerId())
+                        && paidControllerStore.getPayments().get(0).getDate().equals(payment.getDate())
+                        && paidControllerStore.getPayments().get(0).getMethod().equals(payment.getMethod()),
+                "controller paid-deletion failure preserves payment history");
+
+        DataStore directStore = new DataStore();
+        CollectionRecord directPaidRecord = new CollectionRecord(
+                "C900", "F202", "Premium", 3, 90, "2026-01-04", true);
+        Payment directPayment = new Payment("P900", "F202", 270, "2026-01-05", "Bank Transfer");
+        directStore.addCollectionRecord(directPaidRecord);
+        directStore.addPayment(directPayment);
+        Queue<CollectionRecord> directQueueBefore = directStore.getRecentCollectionRecords();
+        expectIllegalStateExceptionMessage("financial history",
+                () -> directStore.removeCollectionRecord(directPaidRecord.getRecordId()));
+        CollectionRecord retainedDirectRecord = directStore.getCollectionRecords().get(0);
+        check(retainedDirectRecord.isPaid()
+                        && retainedDirectRecord.getRecordId().equals(directPaidRecord.getRecordId())
+                        && retainedDirectRecord.getFarmerId().equals(directPaidRecord.getFarmerId())
+                        && retainedDirectRecord.getGradeName().equals(directPaidRecord.getGradeName())
+                        && retainedDirectRecord.getWeightKg() == directPaidRecord.getWeightKg()
+                        && retainedDirectRecord.getRateAtTime() == directPaidRecord.getRateAtTime()
+                        && retainedDirectRecord.getDate().equals(directPaidRecord.getDate()),
+                "DataStore refuses direct deletion and preserves the paid record");
+        check(directStore.getCollectionRecords().size() == 1
+                        && sameRecordIds(directQueueBefore, directStore.getRecentCollectionRecords()),
+                "DataStore paid-deletion failure preserves collection count and queue");
+        check(directStore.getPayments().size() == 1
+                        && directStore.getPayments().get(0).getPaymentId().equals(directPayment.getPaymentId())
+                        && directStore.getPayments().get(0).getTotalAmount() == directPayment.getTotalAmount()
+                        && directStore.getPayments().get(0).getFarmerId().equals(directPayment.getFarmerId())
+                        && directStore.getPayments().get(0).getDate().equals(directPayment.getDate())
+                        && directStore.getPayments().get(0).getMethod().equals(directPayment.getMethod()),
+                "DataStore paid-deletion failure preserves payment history");
     }
 
     private static void checkRecentQueueMatchesTail(DataStore store, String name) {
@@ -554,6 +640,16 @@ public final class LedgerControllerTest {
         return false;
     }
 
+    private static boolean sameRecordIds(Queue<CollectionRecord> first, Queue<CollectionRecord> second) {
+        if (first.size() != second.size()) return false;
+        java.util.Iterator<CollectionRecord> firstIterator = first.iterator();
+        java.util.Iterator<CollectionRecord> secondIterator = second.iterator();
+        while (firstIterator.hasNext()) {
+            if (!firstIterator.next().getRecordId().equals(secondIterator.next().getRecordId())) return false;
+        }
+        return true;
+    }
+
     private static int countRecentRecords(Queue<CollectionRecord> records, String recordId) {
         int count = 0;
         for (CollectionRecord record : records) {
@@ -589,6 +685,17 @@ public final class LedgerControllerTest {
             return;
         }
         throw new IllegalStateException("Failed: expected IllegalArgumentException containing " + messageFragment);
+    }
+
+    private static void expectIllegalStateExceptionMessage(String messageFragment, Runnable operation) {
+        try {
+            operation.run();
+        } catch (IllegalStateException exception) {
+            check(exception.getMessage() != null && exception.getMessage().contains(messageFragment),
+                    "exception explains DataStore deletion block: " + messageFragment);
+            return;
+        }
+        throw new IllegalStateException("Failed: expected IllegalStateException containing " + messageFragment);
     }
 
     private static void check(boolean condition, String name) {

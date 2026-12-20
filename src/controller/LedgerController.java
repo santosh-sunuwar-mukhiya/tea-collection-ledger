@@ -135,7 +135,7 @@ public class LedgerController {
 
     public double getRate(String gradeName) {
         for (TeaGrade grade : store.getGrades()) {
-            if (grade.getGradeName().equals(gradeName)) return grade.getRatePerKg();
+            if (grade.getGradeName().equalsIgnoreCase(gradeName)) return grade.getRatePerKg();
         }
         throw new IllegalArgumentException("Tea grade was not found.");
     }

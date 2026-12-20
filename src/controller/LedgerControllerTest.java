@@ -9,6 +9,7 @@ import model.TeaGrade;
 import model.User;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Queue;
 
@@ -26,6 +27,7 @@ public final class LedgerControllerTest {
                 "SeedData loads valid farmers, collections, and payments");
         verifyCollectionRecordInvariants(store);
         verifyDataStoreDefensiveCopies();
+        verifyDataStoreIntegrity();
         verifyControlledMutations();
         verifyRecentQueueStorage();
         verifyRecentQueueDeletionReplenishment();
@@ -247,10 +249,11 @@ public final class LedgerControllerTest {
         User admin = controller.authenticate("admin", "admin123", User.Role.ADMIN);
         check(admin != null, "rename test administrator login");
 
-        controller.addFarmer("F021", "Rename Farmer", "9812345621", "Ilam", "2026-01-01");
+        store.addFarmer(new Farmer("F021", "Rename Farmer", "9812345621", "Ilam", "2026-01-01"));
         controller.addFarmer("F001", "Existing Farmer", "9812345601", "Ilam", "2026-01-01");
         User originalFarmerUser = new User("F021", "custom-password", User.Role.FARMER, "F021");
         store.addUser(originalFarmerUser);
+        store.addUser(new User("secondary-login", "secondary-password", User.Role.FARMER, "F021"));
         User reservedUser = new User("F030", "reserved-password", User.Role.ADMIN, null);
         store.addUser(reservedUser);
 
@@ -296,6 +299,8 @@ public final class LedgerControllerTest {
         check(renamedUser.getRole() == User.Role.FARMER
                         && "F020".equals(renamedUser.getLinkedFarmerId()),
                 "renamed login retains its role and updates its linked farmer ID");
+        check("F020".equals(store.findUser("secondary-login").getLinkedFarmerId()),
+                "farmer renaming updates linked farmer IDs on additional farmer accounts");
         check(renamedUser.passwordMatches("custom-password")
                         && !renamedUser.passwordMatches("1234"),
                 "farmer rename preserves the existing password hash");
@@ -423,6 +428,7 @@ public final class LedgerControllerTest {
         Payment submittedPayment = new Payment("P100", "F100", 180, "2026-01-03", "Cash");
         store.addFarmer(submittedFarmer);
         store.setGrade(0, submittedGrade);
+        store.addUser(new User("F100", "test-password", User.Role.FARMER, "F100"));
         store.addCollectionRecord(submittedRecord);
         store.addPayment(submittedPayment);
 
@@ -482,6 +488,189 @@ public final class LedgerControllerTest {
                         && store.getPayments().get(0).getTotalAmount() == 180
                         && "Cash".equals(store.getPayments().get(0).getMethod()),
                 "DataStore copies mutable objects when they are inserted");
+    }
+
+    private static void verifyDataStoreIntegrity() {
+        DataStore store = new DataStore();
+        Farmer firstFarmer = new Farmer("F301", "First Farmer", "9812345601", "Ilam", "2026-01-01");
+        Farmer secondFarmer = new Farmer("F302", "Second Farmer", "9812345602", "Ilam", "2026-01-01");
+        store.addFarmer(firstFarmer);
+        store.addFarmer(secondFarmer);
+        store.setGrade(0, new TeaGrade("Premium", 90));
+        store.setGrade(1, new TeaGrade("Grade A", 75));
+        User admin = new User("reserve-me", "admin-password", User.Role.ADMIN, null);
+        store.addUser(admin);
+
+        expectIllegalArgumentException("DataStore rejects a duplicate farmer ID",
+                () -> store.addFarmer(new Farmer("F301", "Duplicate", "9812345603",
+                        "Ilam", "2026-01-02")));
+        expectIllegalArgumentException("DataStore rejects a farmer ID duplicate with different case",
+                () -> store.addFarmer(new Farmer("f301", "Duplicate", "9812345603",
+                        "Ilam", "2026-01-02")));
+        expectIllegalArgumentException("DataStore rejects a farmer ID reserved as a username",
+                () -> store.addFarmer(new Farmer("RESERVE-ME", "Reserved", "9812345604",
+                        "Ilam", "2026-01-02")));
+        Farmer attemptedDuplicate = new Farmer("F302", "Changed Second Farmer", "9812345605",
+                "Changed Village", "2026-01-03");
+        check(!store.updateFarmer("F301", attemptedDuplicate),
+                "DataStore rejects renaming a farmer to another existing ID");
+        Farmer attemptedReserved = new Farmer("reserve-me", "Changed First Farmer", "9812345606",
+                "Changed Village", "2026-01-03");
+        check(!store.updateFarmer("F301", attemptedReserved),
+                "DataStore rejects renaming a farmer to a reserved username");
+        check(store.getFarmers().size() == 2
+                        && "First Farmer".equals(store.findFarmer("F301").getFullName())
+                        && "Second Farmer".equals(store.findFarmer("F302").getFullName()),
+                "failed farmer insertions and renames preserve original farmer data");
+
+        HashMap<String, User> usersBeforeCollisionAttempts = store.getUsers();
+        expectIllegalArgumentException("DataStore rejects an administrator username matching a farmer ID",
+                () -> store.addUser(new User("F301", "admin-secret", User.Role.ADMIN, null)));
+        expectIllegalArgumentException("DataStore rejects an administrator username matching a farmer ID by case",
+                () -> store.addUser(new User("f301", "admin-secret", User.Role.ADMIN, null)));
+        expectIllegalArgumentException("DataStore rejects a farmer username linked to a different farmer",
+                () -> store.addUser(new User("F301", "mislinked-secret", User.Role.FARMER, "F302")));
+        check(store.getUsers().equals(usersBeforeCollisionAttempts),
+                "rejected farmer ID username collisions do not modify the users map");
+
+        User primaryFarmerAccount = new User("f301", "farmer-secret", User.Role.FARMER, "F301");
+        store.addUser(primaryFarmerAccount);
+        check(store.findUser("F301") == primaryFarmerAccount,
+                "DataStore accepts a primary farmer account matching its farmer ID case-insensitively");
+        User secondaryFarmerAccount = new User(
+                "secondary-login", "secondary-password", User.Role.FARMER, "F301");
+        store.addUser(secondaryFarmerAccount);
+        check(store.findUser("secondary-login") == secondaryFarmerAccount,
+                "DataStore accepts a secondary farmer username linked to an existing farmer");
+
+        User originalFarmerAccount = store.findUser("f301");
+        HashMap<String, User> usersBeforeDuplicateAccounts = store.getUsers();
+        expectIllegalArgumentException("DataStore rejects a duplicate username",
+                () -> store.addUser(new User("F301", "replacement-secret", User.Role.FARMER, "F301")));
+        expectIllegalArgumentException("DataStore rejects a username duplicate with different case",
+                () -> store.addUser(new User("f301", "replacement-secret", User.Role.FARMER, "F301")));
+        expectIllegalArgumentException("DataStore rejects farmer user linked to a missing farmer",
+                () -> store.addUser(new User("ghost-user", "secret", User.Role.FARMER, "F999")));
+        check(store.getUsers().equals(usersBeforeDuplicateAccounts)
+                        && store.findUser("F301") == originalFarmerAccount
+                        && originalFarmerAccount.passwordMatches("farmer-secret")
+                        && !originalFarmerAccount.passwordMatches("replacement-secret")
+                        && store.findUser("RESERVE-ME") == admin,
+                "failed account additions preserve existing credentials and username lookup is case-insensitive");
+
+        expectIllegalArgumentException("DataStore rejects duplicate grade names",
+                () -> store.setGrade(2, new TeaGrade("Premium", 100)));
+        expectIllegalArgumentException("DataStore rejects grade names duplicated with different case",
+                () -> store.setGrade(2, new TeaGrade("gRaDe A", 100)));
+        expectIllegalArgumentException("DataStore rejects a negative grade slot",
+                () -> store.setGrade(-1, new TeaGrade("New Grade", 100)));
+        expectIllegalArgumentException("DataStore rejects a grade slot beyond the four-grade array",
+                () -> store.setGrade(4, new TeaGrade("New Grade", 100)));
+        double[] invalidGradeRates = {0, -1, Double.NaN, Double.POSITIVE_INFINITY};
+        for (double rate : invalidGradeRates) {
+            expectIllegalArgumentException("DataStore rejects an invalid grade rate",
+                    () -> store.updateGradeRate("Premium", rate));
+        }
+        check(store.updateGradeRate("pReMiUm", 100)
+                        && store.getGrades()[0].getRatePerKg() == 100
+                        && store.getGrades().length == 4
+                        && new LedgerController(store).getRate("pReMiUm") == 100,
+                "grade lookup and rate updates are case-insensitive and retain four slots");
+
+        CollectionRecord historicalRecord = new CollectionRecord(
+                "C301", "F301", "Premium", 2, 90, "2026-01-04", false);
+        store.addCollectionRecord(historicalRecord);
+        expectIllegalArgumentException("DataStore protects grade references used by records",
+                () -> store.setGrade(0, new TeaGrade("New Premium", 110)));
+        expectIllegalArgumentException("DataStore protects grade references from clearing",
+                () -> store.setGrade(0, null));
+        check("Premium".equals(store.getGrades()[0].getGradeName())
+                        && store.getCollectionRecords().get(0).getRateAtTime() == 90
+                        && store.getCollectionRecords().get(0).getAmount() == 180,
+                "rejected grade replacement preserves grade and historical collection rates");
+
+        ArrayList<CollectionRecord> recordsBeforeFailures = new ArrayList<>(store.getCollectionRecords());
+        Queue<CollectionRecord> queueBeforeFailures = store.getRecentCollectionRecords();
+        expectIllegalArgumentException("DataStore rejects collection for a missing farmer",
+                () -> store.addCollectionRecord(new CollectionRecord(
+                        "C302", "F999", "Premium", 1, 90, "2026-01-05", false)));
+        checkCollectionStateUnchanged(store, recordsBeforeFailures, queueBeforeFailures,
+                "missing-farmer collection rejection is atomic");
+        expectIllegalArgumentException("DataStore rejects collection for a missing grade",
+                () -> store.addCollectionRecord(new CollectionRecord(
+                        "C302", "F301", "Unknown", 1, 90, "2026-01-05", false)));
+        checkCollectionStateUnchanged(store, recordsBeforeFailures, queueBeforeFailures,
+                "missing-grade collection rejection is atomic");
+        expectIllegalArgumentException("DataStore rejects duplicate collection IDs",
+                () -> store.addCollectionRecord(new CollectionRecord(
+                        "C301", "F301", "Premium", 1, 90, "2026-01-05", false)));
+        expectIllegalArgumentException("DataStore rejects collection IDs duplicated with different case",
+                () -> store.addCollectionRecord(new CollectionRecord(
+                        "c301", "F301", "Premium", 1, 90, "2026-01-05", false)));
+        checkCollectionStateUnchanged(store, recordsBeforeFailures, queueBeforeFailures,
+                "duplicate collection rejection is atomic");
+
+        CollectionRecord invalidFarmerUpdate = new CollectionRecord(
+                "C301", "F999", "Premium", 3, 100, "2026-01-06", false);
+        expectIllegalArgumentException("DataStore rejects collection update for a missing farmer",
+                () -> store.updateUnpaidCollectionRecord(invalidFarmerUpdate));
+        checkCollectionStateUnchanged(store, recordsBeforeFailures, queueBeforeFailures,
+                "missing-farmer collection update rejection is atomic");
+        CollectionRecord invalidGradeUpdate = new CollectionRecord(
+                "C301", "F301", "Unknown", 3, 100, "2026-01-06", false);
+        expectIllegalArgumentException("DataStore rejects collection update for a missing grade",
+                () -> store.updateUnpaidCollectionRecord(invalidGradeUpdate));
+        checkCollectionStateUnchanged(store, recordsBeforeFailures, queueBeforeFailures,
+                "missing-grade collection update rejection is atomic");
+        expectIllegalArgumentException("DataStore rejects duplicate collection IDs with case differences",
+                () -> store.addCollectionRecord(new CollectionRecord(
+                        "c301", "F301", "Premium", 1, 90, "2026-01-05", false)));
+
+        expectIllegalArgumentException("DataStore rejects payment for a missing farmer",
+                () -> store.addPayment(new Payment("P301", "F999", 100, "2026-01-07", "Cash")));
+        Payment payment = new Payment("P301", "F301", 180, "2026-01-07", "Cash");
+        store.addPayment(payment);
+        expectIllegalArgumentException("DataStore rejects duplicate payment IDs",
+                () -> store.addPayment(new Payment("P301", "F302", 100, "2026-01-08", "Cash")));
+        expectIllegalArgumentException("DataStore rejects payment IDs duplicated with different case",
+                () -> store.addPayment(new Payment("p301", "F302", 100, "2026-01-08", "Cash")));
+        check(store.getPayments().size() == 1
+                        && store.getPayments().get(0).getPaymentId().equals("P301")
+                        && store.getPayments().get(0).getFarmerId().equals("F301")
+                        && store.nextPaymentNumber() == 2,
+                "failed payment additions preserve payment history and valid IDs remain unique");
+
+        expectIllegalArgumentException("DataStore refuses to mark unknown-farmer collections paid",
+                () -> store.markUnpaidCollectionRecordsPaid("F999"));
+        checkCollectionStateUnchanged(store, recordsBeforeFailures, queueBeforeFailures,
+                "invalid payment marking preserves collection storage and queue");
+        checkRecentQueueMatchesTail(store, "direct DataStore integrity checks preserve queue invariants");
+    }
+
+    private static void checkCollectionStateUnchanged(DataStore store,
+                                                       ArrayList<CollectionRecord> expectedRecords,
+                                                       Queue<CollectionRecord> expectedQueue,
+                                                       String name) {
+        ArrayList<CollectionRecord> actualRecords = new ArrayList<>(store.getCollectionRecords());
+        check(sameCollectionRecords(expectedRecords, actualRecords), name + " (collection storage)");
+        check(sameRecordIds(expectedQueue, store.getRecentCollectionRecords()), name + " (recent queue)");
+    }
+
+    private static boolean sameCollectionRecords(ArrayList<CollectionRecord> first,
+                                                 ArrayList<CollectionRecord> second) {
+        if (first.size() != second.size()) return false;
+        for (int i = 0; i < first.size(); i++) {
+            CollectionRecord left = first.get(i);
+            CollectionRecord right = second.get(i);
+            if (!left.getRecordId().equals(right.getRecordId())
+                    || !left.getFarmerId().equals(right.getFarmerId())
+                    || !left.getGradeName().equals(right.getGradeName())
+                    || left.getWeightKg() != right.getWeightKg()
+                    || left.getRateAtTime() != right.getRateAtTime()
+                    || !left.getDate().equals(right.getDate())
+                    || left.isPaid() != right.isPaid()) return false;
+        }
+        return true;
     }
 
     private static void verifyControlledMutations() {
@@ -604,6 +793,9 @@ public final class LedgerControllerTest {
                 "deleting an older unpaid record leaves the recent records unchanged");
 
         DataStore smallStore = new DataStore();
+        smallStore.addFarmer(new Farmer("F001", "Queue Farmer", "9812345600",
+                "Ilam", "2026-01-01"));
+        smallStore.setGrade(0, new TeaGrade("Premium", 90));
         for (int i = 1; i <= 4; i++) {
             smallStore.addCollectionRecord(new CollectionRecord(
                     String.format("C%03d", i), "F001", "Premium", 2, 90, "2026-01-05", false));
@@ -691,6 +883,9 @@ public final class LedgerControllerTest {
                 "controller paid-deletion failure preserves payment history");
 
         DataStore directStore = new DataStore();
+        directStore.addFarmer(new Farmer("F202", "Direct Paid Farmer", "9812345602",
+                "Ilam", "2026-01-01"));
+        directStore.setGrade(0, new TeaGrade("Premium", 90));
         CollectionRecord directPaidRecord = new CollectionRecord(
                 "C900", "F202", "Premium", 3, 90, "2026-01-04", true);
         Payment directPayment = new Payment("P900", "F202", 270, "2026-01-05", "Bank Transfer");

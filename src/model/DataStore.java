@@ -45,13 +45,42 @@ public class DataStore {
     }
     public HashMap<String, User> getUsers() { return new HashMap<>(users); }
 
-    public void setGrade(int index, TeaGrade grade) { grades[index] = grade == null ? null : copyGrade(grade); }
+    public void setGrade(int index, TeaGrade grade) {
+        if (index < 0 || index >= grades.length) {
+            throw new IllegalArgumentException("Grade index must be between 0 and 3.");
+        }
+        TeaGrade storedGrade = grade == null ? null : copyGrade(grade);
+        TeaGrade previousGrade = grades[index];
+        if (storedGrade != null) {
+            for (int i = 0; i < grades.length; i++) {
+                if (i != index && grades[i] != null
+                        && grades[i].getGradeName().equalsIgnoreCase(storedGrade.getGradeName())) {
+                    throw new IllegalArgumentException("Tea grade name already exists.");
+                }
+            }
+        }
+        if (previousGrade != null
+                && (storedGrade == null
+                || !previousGrade.getGradeName().equalsIgnoreCase(storedGrade.getGradeName()))
+                && hasCollectionRecordsForGrade(previousGrade.getGradeName())) {
+            throw new IllegalArgumentException("Tea grade cannot be replaced while collection records reference it.");
+        }
+        grades[index] = storedGrade;
+    }
+
+    private boolean hasCollectionRecordsForGrade(String gradeName) {
+        for (CollectionRecord record : collectionRecords) {
+            if (record.getGradeName().equalsIgnoreCase(gradeName)) return true;
+        }
+        return false;
+    }
+
     public boolean updateGradeRate(String gradeName, double rate) {
         if (!Double.isFinite(rate) || rate <= 0) {
             throw new IllegalArgumentException("Rate must be a positive number.");
         }
         for (TeaGrade grade : grades) {
-            if (grade != null && grade.getGradeName().equals(gradeName)) {
+            if (grade != null && grade.getGradeName().equalsIgnoreCase(gradeName)) {
                 grade.setRatePerKg(rate);
                 return true;
             }
@@ -60,6 +89,16 @@ public class DataStore {
     }
     public void addFarmer(Farmer farmer) {
         Farmer storedFarmer = copyFarmer(farmer);
+        if (hasFarmerId(storedFarmer.getFarmerId())) {
+            throw new IllegalArgumentException("Farmer ID already exists.");
+        }
+        if (findUser(storedFarmer.getFarmerId()) != null) {
+            throw new IllegalArgumentException("Farmer ID is already reserved by a username.");
+        }
+        insertFarmer(storedFarmer);
+    }
+
+    private void insertFarmer(Farmer storedFarmer) {
         int index = 0;
         while (index < farmers.size()
                 && farmers.get(index).getFarmerId().compareToIgnoreCase(storedFarmer.getFarmerId()) < 0) {
@@ -96,13 +135,33 @@ public class DataStore {
         String oldFarmerId = existing.getFarmerId();
         String newFarmerId = updated.getFarmerId();
         boolean renamed = !oldFarmerId.equalsIgnoreCase(newFarmerId);
-        if (renamed && (hasFarmerId(newFarmerId) || findUser(newFarmerId) != null)) return false;
+        Farmer conflictingFarmer = findFarmerInternal(newFarmerId);
+        if (conflictingFarmer != null && conflictingFarmer != existing) return false;
 
-        User farmerUser = renamed ? findUser(oldFarmerId) : null;
-        User renamedUser = farmerUser == null ? null : farmerUser.withIdentity(newFarmerId, newFarmerId);
+        User farmerUser = findUser(oldFarmerId);
+        if (farmerUser != null && (farmerUser.getRole() != User.Role.FARMER
+                || farmerUser.getLinkedFarmerId() == null
+                || !farmerUser.getLinkedFarmerId().equalsIgnoreCase(oldFarmerId))) {
+            farmerUser = null;
+        }
+        User conflictingUser = findUser(newFarmerId);
+        if (renamed && conflictingUser != null) return false;
+
+        ArrayList<User> linkedFarmerUsers = new ArrayList<>();
+        ArrayList<User> updatedFarmerUsers = new ArrayList<>();
+        if (renamed) {
+            for (User user : users.values()) {
+                if (user.getRole() == User.Role.FARMER && user.getLinkedFarmerId() != null
+                        && user.getLinkedFarmerId().equalsIgnoreCase(oldFarmerId)) {
+                    linkedFarmerUsers.add(user);
+                    String username = user == farmerUser ? newFarmerId : user.getUsername();
+                    updatedFarmerUsers.add(user.withIdentity(username, newFarmerId));
+                }
+            }
+        }
 
         farmers.remove(existing);
-        addFarmer(updated);
+        insertFarmer(copyFarmer(updated));
         if (renamed) {
             for (CollectionRecord record : collectionRecords) {
                 if (record.getFarmerId().equalsIgnoreCase(oldFarmerId)) {
@@ -114,9 +173,10 @@ public class DataStore {
                     payment.setFarmerId(newFarmerId);
                 }
             }
-            if (farmerUser != null) {
-                users.remove(farmerUser.getUsername());
-                users.put(renamedUser.getUsername(), renamedUser);
+            for (int i = 0; i < linkedFarmerUsers.size(); i++) {
+                removeUser(linkedFarmerUsers.get(i).getUsername());
+                User updatedUser = updatedFarmerUsers.get(i);
+                users.put(updatedUser.getUsername(), updatedUser);
             }
         }
         return true;
@@ -131,14 +191,47 @@ public class DataStore {
                 || farmer.getFarmerId().equalsIgnoreCase(user.getLinkedFarmerId())));
         return true;
     }
-    public void addUser(User user) { users.put(user.getUsername(), user); }
-    public void removeUser(String username) { users.remove(username); }
-    public User findUser(String username) { return users.get(username); }
+    public void addUser(User user) {
+        if (user == null) throw new IllegalArgumentException("User is required.");
+        if (findUser(user.getUsername()) != null) {
+            throw new IllegalArgumentException("Username already exists.");
+        }
+        Farmer usernameFarmer = findFarmerInternal(user.getUsername());
+        if (usernameFarmer != null
+                && (user.getRole() != User.Role.FARMER
+                || user.getLinkedFarmerId() == null
+                || !usernameFarmer.getFarmerId().equalsIgnoreCase(user.getLinkedFarmerId()))) {
+            throw new IllegalArgumentException("Username conflicts with an existing farmer ID.");
+        }
+        if (user.getRole() == User.Role.FARMER
+                && (user.getLinkedFarmerId() == null || findFarmerInternal(user.getLinkedFarmerId()) == null)) {
+            throw new IllegalArgumentException("Farmer account must reference an existing farmer.");
+        }
+        users.put(user.getUsername(), user);
+    }
+    public void removeUser(String username) {
+        String matchingUsername = findUsernameKey(username);
+        if (matchingUsername != null) users.remove(matchingUsername);
+    }
+    public User findUser(String username) {
+        String matchingUsername = findUsernameKey(username);
+        return matchingUsername == null ? null : users.get(matchingUsername);
+    }
+
+    private String findUsernameKey(String username) {
+        if (username == null) return null;
+        for (String existingUsername : users.keySet()) {
+            if (existingUsername.equalsIgnoreCase(username)) return existingUsername;
+        }
+        return null;
+    }
+
     public void addCollectionRecord(CollectionRecord record) {
         if (hasRecordId(record.getRecordId())) {
             throw new IllegalArgumentException("Collection record ID already exists.");
         }
         CollectionRecord storedRecord = copyRecord(record);
+        validateCollectionReferences(storedRecord);
         collectionRecords.add(storedRecord);
         recentCollectionRecords.add(storedRecord);
         if (recentCollectionRecords.size() > 5) recentCollectionRecords.poll();
@@ -146,8 +239,9 @@ public class DataStore {
     public CollectionRecord updateUnpaidCollectionRecord(CollectionRecord updated) {
         CollectionRecord validatedCopy = copyRecord(updated);
         for (CollectionRecord record : collectionRecords) {
-            if (record.getRecordId().equals(updated.getRecordId())) {
+            if (record.getRecordId().equalsIgnoreCase(updated.getRecordId())) {
                 if (record.isPaid()) return null;
+                validateCollectionReferences(validatedCopy);
                 record.setFarmerId(validatedCopy.getFarmerId());
                 record.setGradeName(validatedCopy.getGradeName());
                 record.setWeightKg(validatedCopy.getWeightKg());
@@ -158,7 +252,27 @@ public class DataStore {
         }
         return null;
     }
+
+    private void validateCollectionReferences(CollectionRecord record) {
+        if (findFarmerInternal(record.getFarmerId()) == null) {
+            throw new IllegalArgumentException("Collection record must reference an existing farmer.");
+        }
+        if (!hasGradeName(record.getGradeName())) {
+            throw new IllegalArgumentException("Collection record must reference an existing tea grade.");
+        }
+    }
+
+    private boolean hasGradeName(String gradeName) {
+        for (TeaGrade grade : grades) {
+            if (grade != null && grade.getGradeName().equalsIgnoreCase(gradeName)) return true;
+        }
+        return false;
+    }
+
     public double markUnpaidCollectionRecordsPaid(String farmerId) {
+        if (findFarmerInternal(farmerId) == null) {
+            throw new IllegalArgumentException("Farmer was not found.");
+        }
         double total = 0;
         for (CollectionRecord record : collectionRecords) {
             if (record.getFarmerId().equalsIgnoreCase(farmerId) && !record.isPaid()) {
@@ -177,7 +291,7 @@ public class DataStore {
     public boolean removeCollectionRecord(String recordId) {
         for (int i = 0; i < collectionRecords.size(); i++) {
             CollectionRecord record = collectionRecords.get(i);
-            if (record.getRecordId().equals(recordId)) {
+            if (record.getRecordId().equalsIgnoreCase(recordId)) {
                 if (record.isPaid()) {
                     throw new IllegalStateException(
                             "Paid collection records cannot be deleted because they are part of financial history.");
@@ -189,17 +303,37 @@ public class DataStore {
         }
         return false;
     }
-    public void addPayment(Payment payment) { payments.add(copyPayment(payment)); }
+    public void addPayment(Payment payment) {
+        Payment storedPayment = copyPayment(payment);
+        if (findFarmerInternal(storedPayment.getFarmerId()) == null) {
+            throw new IllegalArgumentException("Payment must reference an existing farmer.");
+        }
+        if (hasPaymentId(storedPayment.getPaymentId())) {
+            throw new IllegalArgumentException("Payment ID already exists.");
+        }
+        payments.add(storedPayment);
+    }
     public long nextRecordNumber() {
         long candidate = collectionRecords.size() + 1L;
         while (hasRecordId(String.format("C%03d", candidate))) candidate++;
         return candidate;
     }
-    public long nextPaymentNumber() { return payments.size() + 1L; }
+    public long nextPaymentNumber() {
+        long candidate = payments.size() + 1L;
+        while (hasPaymentId(String.format("P%03d", candidate))) candidate++;
+        return candidate;
+    }
 
     private boolean hasRecordId(String recordId) {
         for (CollectionRecord record : collectionRecords) {
-            if (record.getRecordId().equals(recordId)) return true;
+            if (record.getRecordId().equalsIgnoreCase(recordId)) return true;
+        }
+        return false;
+    }
+
+    private boolean hasPaymentId(String paymentId) {
+        for (Payment payment : payments) {
+            if (payment.getPaymentId().equalsIgnoreCase(paymentId)) return true;
         }
         return false;
     }

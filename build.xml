@@ -33,5 +33,6 @@
     <target name="test" depends="compile">
         <java classname="controller.AlgorithmsTest" classpath="${classes.dir}" fork="true" failonerror="true"/>
         <java classname="controller.LedgerControllerTest" classpath="${classes.dir}" fork="true" failonerror="true"/>
+        <java classname="controller.LedgerFileStoreTest" classpath="${classes.dir}" fork="true" failonerror="true"/>
     </target>
 </project>

@@ -49,6 +49,24 @@ public final class User {
     public Role getRole() { return role; }
     public String getLinkedFarmerId() { return linkedFarmerId; }
 
+    byte[] copyPasswordSalt() { return passwordSalt.clone(); }
+    byte[] copyPasswordHash() { return passwordHash.clone(); }
+
+    static User restore(String username, byte[] passwordSalt, byte[] passwordHash,
+                        Role role, String linkedFarmerId) {
+        if (username == null || username.trim().isEmpty()) {
+            throw new IllegalArgumentException("Username is required.");
+        }
+        if (passwordSalt == null || passwordSalt.length != SALT_LENGTH) {
+            throw new IllegalArgumentException("Password salt must contain " + SALT_LENGTH + " bytes.");
+        }
+        if (passwordHash == null || passwordHash.length != HASH_LENGTH / 8) {
+            throw new IllegalArgumentException("Password hash must contain " + HASH_LENGTH / 8 + " bytes.");
+        }
+        if (role == null) throw new IllegalArgumentException("User role is required.");
+        return new User(username.trim(), passwordSalt, passwordHash, role, linkedFarmerId);
+    }
+
     public boolean passwordMatches(String password) {
         if (password == null) return false;
         char[] candidate = password.toCharArray();

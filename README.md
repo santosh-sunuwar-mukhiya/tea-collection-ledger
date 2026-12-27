@@ -54,7 +54,10 @@ The ANT compiler targets Java 17, and `build.xml` uses only relative project pat
 - Administrator: username `admin`, password `admin123`
 - Farmers: username is the farmer ID (`F001` through `F012`), password `1234`
 
-The ledger is held in memory and resets to the demo seed data when the application restarts.
+The ledger is saved in `~/IlamTeaLedger/ledger.properties`, independently of the project folder.
+On first startup, the application initializes demo data and saves it there. Later startups restore
+the saved ledger. If the file cannot be read or initialized, the application displays an error and
+does not open a dashboard.
 
 ## Feature checklist
 

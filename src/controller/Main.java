@@ -16,8 +16,10 @@ import java.nio.file.Path;
 public class Main {
     public static void main(String[] args) {
         DataStore store;
+        File persistenceFile;
         try {
-            store = loadOrInitialize(defaultPersistenceFile());
+            persistenceFile = defaultPersistenceFile();
+            store = loadOrInitialize(persistenceFile);
         } catch (IOException exception) {
             SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(
                     null,
@@ -27,7 +29,7 @@ public class Main {
             return;
         }
 
-        LedgerController controller = new LedgerController(store);
+        LedgerController controller = new LedgerController(store, persistenceFile);
         SwingUtilities.invokeLater(() -> new MainFrame(controller).setVisible(true));
     }
 

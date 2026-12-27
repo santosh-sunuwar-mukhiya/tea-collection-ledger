@@ -25,6 +25,7 @@ import java.awt.GridLayout;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.io.UncheckedIOException;
 
 public class AdminDashboardPanel extends JPanel {
     private final MainFrame frame;
@@ -297,6 +298,8 @@ public class AdminDashboardPanel extends JPanel {
                 reload();
             } catch (IllegalArgumentException exception) {
                 showError(this, exception);
+            } catch (UncheckedIOException exception) {
+                showError(this, exception);
             }
         }
 
@@ -382,6 +385,8 @@ public class AdminDashboardPanel extends JPanel {
             } catch (NumberFormatException exception) {
                 showError(this, new IllegalArgumentException("Enter a valid positive rate."));
             } catch (IllegalArgumentException exception) {
+                showError(this, exception);
+            } catch (UncheckedIOException exception) {
                 showError(this, exception);
             }
         }
@@ -513,6 +518,8 @@ public class AdminDashboardPanel extends JPanel {
                 showError(this, new IllegalArgumentException("Weight must be a positive number."));
             } catch (IllegalArgumentException exception) {
                 showError(this, exception);
+            } catch (UncheckedIOException exception) {
+                showError(this, exception);
             }
         }
 
@@ -565,6 +572,8 @@ public class AdminDashboardPanel extends JPanel {
                     controller.deleteCollection(record.getRecordId());
                     reload();
                 } catch (IllegalArgumentException exception) {
+                    showError(this, exception);
+                } catch (UncheckedIOException exception) {
                     showError(this, exception);
                 }
             }
@@ -634,6 +643,8 @@ public class AdminDashboardPanel extends JPanel {
                 controller.payFarmer(farmerId, (String) method.getSelectedItem());
                 refresh();
             } catch (IllegalArgumentException exception) {
+                showError(this, exception);
+            } catch (UncheckedIOException exception) {
                 showError(this, exception);
             }
         }

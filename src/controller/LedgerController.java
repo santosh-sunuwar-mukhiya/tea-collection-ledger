@@ -3,22 +3,38 @@ package controller;
 import model.CollectionRecord;
 import model.DataStore;
 import model.Farmer;
+import model.LedgerFileStore;
 import model.Payment;
 import model.TeaGrade;
 import model.User;
 
+import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Queue;
+import java.util.function.Function;
 
 public class LedgerController {
-    private final DataStore store;
+    private DataStore store;
+    private final File persistenceFile;
     private User authenticatedUser;
 
-    public LedgerController(DataStore store) { this.store = store; }
+    public LedgerController(DataStore store) {
+        this.store = store;
+        this.persistenceFile = null;
+    }
+
+    public LedgerController(DataStore store, File persistenceFile) {
+        if (store == null) throw new IllegalArgumentException("Data store is required.");
+        if (persistenceFile == null) throw new IllegalArgumentException("Persistence file is required.");
+        this.store = store;
+        this.persistenceFile = persistenceFile;
+    }
 
     public User authenticate(String username, String password, User.Role role) {
         authenticatedUser = null;
@@ -76,12 +92,15 @@ public class LedgerController {
         requireAdmin();
         validateFarmer(farmerId, name, phone, village, joinedDate);
         String normalizedId = farmerId.trim().toUpperCase();
-        if (store.hasFarmerId(normalizedId) || store.findUser(normalizedId) != null) {
-            throw new IllegalArgumentException("Farmer ID already exists or is reserved.");
-        }
         Farmer farmer = new Farmer(normalizedId, name.trim(), phone.trim(), village.trim(), joinedDate.trim());
-        store.addFarmer(farmer);
-        store.addUser(new User(farmer.getFarmerId(), "1234", User.Role.FARMER, farmer.getFarmerId()));
+        mutateStore(candidate -> {
+            if (candidate.hasFarmerId(normalizedId) || candidate.findUser(normalizedId) != null) {
+                throw new IllegalArgumentException("Farmer ID already exists or is reserved.");
+            }
+            candidate.addFarmer(farmer);
+            candidate.addUser(new User(farmer.getFarmerId(), "1234", User.Role.FARMER, farmer.getFarmerId()));
+            return null;
+        });
     }
 
     public void updateFarmer(String originalId, String farmerId, String name, String phone,
@@ -89,25 +108,28 @@ public class LedgerController {
         requireAdmin();
         requireText(originalId, "Original farmer ID");
         validateFarmer(farmerId, name, phone, village, joinedDate);
+        User previousFarmerUser = store.findUser(originalId);
         Farmer existing = store.findFarmer(originalId);
         if (existing == null) throw new IllegalArgumentException("Farmer was not found.");
 
         String originalFarmerId = existing.getFarmerId();
         String normalizedId = farmerId.trim().toUpperCase();
         boolean renamed = !originalFarmerId.equalsIgnoreCase(normalizedId);
-        if (renamed
-                && (store.hasFarmerId(normalizedId) || store.findUser(normalizedId) != null)) {
-            throw new IllegalArgumentException("Farmer ID already exists or is reserved.");
-        }
         Farmer updated = new Farmer(normalizedId, name.trim(), phone.trim(), village.trim(), joinedDate.trim());
-        User previousFarmerUser = renamed ? store.findUser(originalFarmerId) : null;
-        if (!store.updateFarmer(originalFarmerId, updated)) {
-            if (store.findFarmer(originalFarmerId) == null) {
-                throw new IllegalArgumentException("Farmer was not found.");
+        mutateStore(candidate -> {
+            if (renamed
+                    && (candidate.hasFarmerId(normalizedId) || candidate.findUser(normalizedId) != null)) {
+                throw new IllegalArgumentException("Farmer ID already exists or is reserved.");
             }
-            throw new IllegalArgumentException("Farmer ID already exists or is reserved.");
-        }
-        if (authenticatedUser == previousFarmerUser && previousFarmerUser != null) {
+            if (!candidate.updateFarmer(originalFarmerId, updated)) {
+                if (candidate.findFarmer(originalFarmerId) == null) {
+                    throw new IllegalArgumentException("Farmer was not found.");
+                }
+                throw new IllegalArgumentException("Farmer ID already exists or is reserved.");
+            }
+            return null;
+        });
+        if (renamed && authenticatedUser == previousFarmerUser && previousFarmerUser != null) {
             authenticatedUser = store.findUser(normalizedId);
         }
     }
@@ -116,21 +138,31 @@ public class LedgerController {
         requireAdmin();
         Farmer farmer = store.findFarmer(farmerId);
         if (farmer == null) throw new IllegalArgumentException("Farmer was not found.");
-        if (store.hasCollectionRecordsForFarmer(farmer.getFarmerId())) {
+        mutateStore(candidate -> {
+            Farmer candidateFarmer = candidate.findFarmer(farmer.getFarmerId());
+            if (candidateFarmer == null) throw new IllegalArgumentException("Farmer was not found.");
+            if (candidate.hasCollectionRecordsForFarmer(candidateFarmer.getFarmerId())) {
             throw new IllegalArgumentException("Farmer cannot be deleted because collection records exist.");
-        }
-        if (store.hasPaymentsForFarmer(farmer.getFarmerId())) {
+            }
+            if (candidate.hasPaymentsForFarmer(candidateFarmer.getFarmerId())) {
             throw new IllegalArgumentException("Farmer cannot be deleted because payment records exist.");
-        }
-        if (!store.removeFarmer(farmer.getFarmerId())) {
-            throw new IllegalArgumentException("Farmer was not found.");
-        }
+            }
+            if (!candidate.removeFarmer(candidateFarmer.getFarmerId())) {
+                throw new IllegalArgumentException("Farmer was not found.");
+            }
+            return null;
+        });
     }
 
     public void updateGradeRate(String gradeName, double rate) {
         requireAdmin();
         if (!Double.isFinite(rate) || rate <= 0) throw new IllegalArgumentException("Rate must be a positive number.");
-        if (!store.updateGradeRate(gradeName, rate)) throw new IllegalArgumentException("Tea grade was not found.");
+        mutateStore(candidate -> {
+            if (!candidate.updateGradeRate(gradeName, rate)) {
+                throw new IllegalArgumentException("Tea grade was not found.");
+            }
+            return null;
+        });
     }
 
     public double getRate(String gradeName) {
@@ -146,47 +178,59 @@ public class LedgerController {
 
     public CollectionRecord addCollection(String farmerId, String gradeName, double weight, String date) {
         requireAdmin();
-        if (store.findFarmer(farmerId) == null) throw new IllegalArgumentException("Select a valid farmer.");
         if (!Double.isFinite(weight) || weight <= 0) throw new IllegalArgumentException("Weight must be a positive number.");
         validateDate(date);
-        double rate = getRate(gradeName);
-        CollectionRecord record = new CollectionRecord(
-                String.format("C%03d", store.nextRecordNumber()), farmerId, gradeName, weight, rate, date.trim(), false);
-        store.addCollectionRecord(record);
-        return copyRecord(record);
+        return mutateStore(candidate -> {
+            if (candidate.findFarmer(farmerId) == null) {
+                throw new IllegalArgumentException("Select a valid farmer.");
+            }
+            double rate = getRate(candidate, gradeName);
+            CollectionRecord record = new CollectionRecord(
+                    String.format("C%03d", candidate.nextRecordNumber()),
+                    farmerId, gradeName, weight, rate, date.trim(), false);
+            candidate.addCollectionRecord(record);
+            return copyRecord(record);
+        });
     }
 
     public CollectionRecord updateCollection(String recordId, String farmerId, String gradeName,
                                              double weight, String date) {
         requireAdmin();
         requireText(recordId, "Collection record");
-        if (store.findFarmer(farmerId) == null) throw new IllegalArgumentException("Select a valid farmer.");
         if (!Double.isFinite(weight) || weight <= 0) throw new IllegalArgumentException("Weight must be a positive number.");
         validateDate(date);
-        double rate = getRate(gradeName);
-        for (CollectionRecord record : store.getCollectionRecords()) {
-            if (record.getRecordId().equals(recordId)) {
-                if (record.isPaid()) {
-                    throw new IllegalArgumentException("Paid collection records cannot be changed.");
-                }
-                CollectionRecord updated = new CollectionRecord(recordId, farmerId, gradeName,
-                        weight, rate, date.trim(), false);
-                CollectionRecord storedUpdate = store.updateUnpaidCollectionRecord(updated);
-                if (storedUpdate == null) {
-                    throw new IllegalArgumentException("Paid collection records cannot be changed.");
-                }
-                return storedUpdate;
+        return mutateStore(candidate -> {
+            if (candidate.findFarmer(farmerId) == null) {
+                throw new IllegalArgumentException("Select a valid farmer.");
             }
-        }
-        throw new IllegalArgumentException("Collection record was not found.");
+            double rate = getRate(candidate, gradeName);
+            for (CollectionRecord record : candidate.getCollectionRecords()) {
+                if (record.getRecordId().equals(recordId)) {
+                    if (record.isPaid()) {
+                        throw new IllegalArgumentException("Paid collection records cannot be changed.");
+                    }
+                    CollectionRecord updated = new CollectionRecord(recordId, farmerId, gradeName,
+                            weight, rate, date.trim(), false);
+                    CollectionRecord storedUpdate = candidate.updateUnpaidCollectionRecord(updated);
+                    if (storedUpdate == null) {
+                        throw new IllegalArgumentException("Paid collection records cannot be changed.");
+                    }
+                    return copyRecord(storedUpdate);
+                }
+            }
+            throw new IllegalArgumentException("Collection record was not found.");
+        });
     }
 
     public void deleteCollection(String recordId) {
         requireAdmin();
         try {
-            if (!store.removeCollectionRecord(recordId)) {
-                throw new IllegalArgumentException("Collection record was not found.");
-            }
+            mutateStore(candidate -> {
+                if (!candidate.removeCollectionRecord(recordId)) {
+                    throw new IllegalArgumentException("Collection record was not found.");
+                }
+                return null;
+            });
         } catch (IllegalStateException exception) {
             throw new IllegalArgumentException(exception.getMessage(), exception);
         }
@@ -194,12 +238,18 @@ public class LedgerController {
 
     public Payment payFarmer(String farmerId, String method) {
         requireAdmin();
-        if (store.findFarmer(farmerId) == null) throw new IllegalArgumentException("Farmer was not found.");
         if (!"Cash".equals(method) && !"Bank Transfer".equals(method) && !"eSewa".equals(method)) {
             throw new IllegalArgumentException("Choose a valid payment method.");
         }
-        return store.recordPaymentForFarmer(farmerId, String.format("P%03d", store.nextPaymentNumber()),
-                LocalDate.now().toString(), method);
+        return mutateStore(candidate -> {
+            if (candidate.findFarmer(farmerId) == null) {
+                throw new IllegalArgumentException("Farmer was not found.");
+            }
+            Payment payment = candidate.recordPaymentForFarmer(
+                    farmerId, String.format("P%03d", candidate.nextPaymentNumber()),
+                    LocalDate.now().toString(), method);
+            return copyPayment(payment);
+        });
     }
 
     public TimedResult<ArrayList<Farmer>> searchFarmersByName(String query) {
@@ -371,6 +421,29 @@ public class LedgerController {
     private CollectionRecord copyRecord(CollectionRecord record) {
         return new CollectionRecord(record.getRecordId(), record.getFarmerId(), record.getGradeName(),
                 record.getWeightKg(), record.getRateAtTime(), record.getDate(), record.isPaid());
+    }
+
+    private double getRate(DataStore candidate, String gradeName) {
+        for (TeaGrade grade : candidate.getGrades()) {
+            if (grade.getGradeName().equalsIgnoreCase(gradeName)) return grade.getRatePerKg();
+        }
+        throw new IllegalArgumentException("Tea grade was not found.");
+    }
+
+    private <T> T mutateStore(Function<DataStore, T> operation) {
+        if (persistenceFile == null) return operation.apply(store);
+
+        DataStore candidate = store.copy();
+        T result = operation.apply(candidate);
+        try {
+            LedgerFileStore.save(candidate, persistenceFile);
+        } catch (IOException exception) {
+            throw new UncheckedIOException(
+                    "The change could not be saved and was not applied to the active application state.",
+                    exception);
+        }
+        store = candidate;
+        return result;
     }
 
     private Payment copyPayment(Payment payment) {

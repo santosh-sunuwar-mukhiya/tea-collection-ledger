@@ -59,6 +59,11 @@ On first startup, the application initializes demo data and saves it there. Late
 the saved ledger. If the file cannot be read or initialized, the application displays an error and
 does not open a dashboard.
 
+Successful farmer, grade, collection, and payment changes are saved automatically. A failed save
+leaves the active in-memory ledger unchanged; the Swing interface reports that the change could not
+be saved and was not applied. Persistence uses the Java properties format and the standard file
+system only: no database or external library is required.
+
 ## Feature checklist
 
 - [x] Ilam tea home page with current grade rates and role-specific sign-in

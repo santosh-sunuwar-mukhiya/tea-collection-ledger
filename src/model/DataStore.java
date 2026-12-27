@@ -45,6 +45,25 @@ public class DataStore {
     }
     public HashMap<String, User> getUsers() { return new HashMap<>(users); }
 
+    public DataStore copy() {
+        DataStore copy = new DataStore();
+        for (int i = 0; i < grades.length; i++) {
+            if (grades[i] != null) copy.grades[i] = copyGrade(grades[i]);
+        }
+        for (Farmer farmer : farmers) copy.farmers.add(copyFarmer(farmer));
+        for (CollectionRecord record : collectionRecords) {
+            CollectionRecord copiedRecord = copyRecord(record);
+            copy.collectionRecords.add(copiedRecord);
+        }
+        int firstRecentIndex = Math.max(0, copy.collectionRecords.size() - 5);
+        for (int i = firstRecentIndex; i < copy.collectionRecords.size(); i++) {
+            copy.recentCollectionRecords.add(copy.collectionRecords.get(i));
+        }
+        for (Payment payment : payments) copy.payments.add(copyPayment(payment));
+        copy.users.putAll(users);
+        return copy;
+    }
+
     public void setGrade(int index, TeaGrade grade) {
         if (index < 0 || index >= grades.length) {
             throw new IllegalArgumentException("Grade index must be between 0 and 3.");

@@ -23,6 +23,7 @@ public class MainFrame extends JFrame {
         loginPanel = new LoginPanel(this, controller);
         farmerDashboardPanel = new FarmerDashboardPanel(this, controller);
         adminDashboardPanel = new AdminDashboardPanel(this, controller);
+        cards.setBackground(UiTheme.BACKGROUND);
         cards.add(homePanel, "home");
         cards.add(loginPanel, "login");
         cards.add(adminDashboardPanel, "admin");

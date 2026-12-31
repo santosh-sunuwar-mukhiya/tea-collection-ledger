@@ -5,134 +5,115 @@ import model.User;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
-import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JPasswordField;
 import javax.swing.JTextField;
-import javax.swing.plaf.basic.BasicButtonUI;
-import java.awt.BorderLayout;
 import java.awt.Color;
-import java.awt.Cursor;
-import java.awt.Dimension;
+import java.awt.Component;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
-import java.awt.GridLayout;
 import java.awt.Insets;
 
 public class LoginPanel extends JPanel {
-    private static final int CARD_CONTENT_WIDTH = 360;
-    private static final Color NEUTRAL_BUTTON_BACKGROUND = new Color(0xEDF2EC);
-
     private final MainFrame frame;
     private final LedgerController controller;
-    private final JComboBox<User.Role> role = new JComboBox<>(User.Role.values());
-    private final JTextField username = new JTextField();
-    private final JPasswordField password = new JPasswordField();
-    private final JLabel usernameLabel = label("Username");
-    private final JLabel passwordLabel = label("Password");
+    private final JPanel adminForm = new JPanel(new GridBagLayout());
+    private final JPanel farmerForm = new JPanel(new GridBagLayout());
+    private final JTextField adminUsername = UiSupport.textField(24);
+    private final JPasswordField adminPassword = UiSupport.passwordField(24);
+    private final JTextField farmerId = UiSupport.textField(24);
     private final JLabel error = new JLabel(" ");
+    private User.Role currentRole = User.Role.ADMIN;
 
     public LoginPanel(MainFrame frame, LedgerController controller) {
         this.frame = frame;
         this.controller = controller;
         setLayout(new GridBagLayout());
-        setBackground(UiTheme.LIGHT_GREEN);
+        setBackground(UiTheme.BACKGROUND);
         setBorder(BorderFactory.createEmptyBorder(24, 24, 24, 24));
 
-        JPanel card = new JPanel(new BorderLayout(0, 14));
-        card.setBackground(UiTheme.WHITE);
+        JPanel card = new JPanel(new GridBagLayout());
+        card.setBackground(UiTheme.SURFACE);
         card.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(UiTheme.BORDER),
-                BorderFactory.createEmptyBorder(32, 28, 32, 28)));
+                BorderFactory.createEmptyBorder(28, 28, 28, 28)));
 
-        JPanel fields = new JPanel(new GridBagLayout());
-        fields.setBackground(UiTheme.WHITE);
+        buildAdminForm();
+        buildFarmerForm();
 
-        JLabel title = UiSupport.heading("Sign in");
-        fields.add(title, rowConstraint(0, 14));
-        fields.add(label("Role"), rowConstraint(1, 4));
-        fields.add(role, rowConstraint(2, 12));
-        fields.add(usernameLabel, rowConstraint(3, 4));
-        fields.add(username, rowConstraint(4, 10));
-        fields.add(passwordLabel, rowConstraint(5, 4));
-        fields.add(password, rowConstraint(6, 10));
+        // Both forms share the same grid cell. Only one is visible at a time, so
+        // GridBagLayout sizes the card to the active form's content height.
+        JPanel formStack = new JPanel(new GridBagLayout());
+        formStack.setOpaque(false);
+        GridBagConstraints stackConstraints = new GridBagConstraints();
+        stackConstraints.gridx = 0;
+        stackConstraints.gridy = 0;
+        stackConstraints.weightx = 1;
+        stackConstraints.fill = GridBagConstraints.HORIZONTAL;
+        stackConstraints.anchor = GridBagConstraints.NORTHWEST;
+        formStack.add(adminForm, stackConstraints);
+        formStack.add(farmerForm, stackConstraints);
 
+        error.setFont(UiTheme.SMALL);
+        error.setForeground(new Color(0xB3261E));
         JLabel demoNote = new JLabel("<html>Classroom demo authentication only.<br>"
                 + "Not production security.</html>");
         demoNote.setFont(UiTheme.SMALL);
         demoNote.setForeground(UiTheme.MUTED);
-        fields.add(demoNote, rowConstraint(7, 12));
 
-        error.setFont(UiTheme.SMALL);
-        error.setForeground(new Color(0xB71C1C));
-        fields.add(error, rowConstraint(8, 0));
-
-        role.setFont(UiTheme.BODY);
-        username.setFont(UiTheme.BODY);
-        password.setFont(UiTheme.BODY);
-        username.setColumns(20);
-        password.setColumns(20);
-
-        // Give the card a stable, compact width while letting its height follow
-        // the currently visible fields.
-        Dimension rolePreferred = role.getPreferredSize();
-        role.setPreferredSize(new Dimension(CARD_CONTENT_WIDTH, rolePreferred.height));
-
-        JPanel actions = new JPanel(new GridLayout(1, 3, 8, 0));
-        actions.setBackground(UiTheme.WHITE);
-        JButton back = loginButton("Back", UiTheme.WHITE, UiTheme.TEXT, UiTheme.BORDER);
-        back.addActionListener(event -> frame.showHome());
-        JButton clear = loginButton("Clear", NEUTRAL_BUTTON_BACKGROUND, UiTheme.TEXT,
-                UiTheme.BORDER);
+        JPanel actions = new JPanel(new GridBagLayout());
+        actions.setOpaque(false);
+        JButton back = UiSupport.secondaryButton("Back to Home");
+        back.addActionListener(event -> frame.logout());
+        JButton clear = UiSupport.secondaryButton("Clear");
         clear.addActionListener(event -> clearForm());
-        JButton signIn = loginButton("Sign in", UiTheme.DARK_GREEN, UiTheme.WHITE,
-                UiTheme.DARK_GREEN);
+        JButton signIn = UiSupport.primaryButton("Sign in");
         signIn.addActionListener(event -> login());
-        actions.add(back);
-        actions.add(clear);
-        actions.add(signIn);
+        GridBagConstraints actionConstraints = new GridBagConstraints();
+        actionConstraints.gridy = 0;
+        actionConstraints.fill = GridBagConstraints.HORIZONTAL;
+        actionConstraints.gridx = 0;
+        actionConstraints.weightx = 1.3;
+        actionConstraints.insets = new Insets(0, 0, 0, 8);
+        actions.add(back, actionConstraints);
+        actionConstraints.gridx = 1;
+        actionConstraints.weightx = 0.8;
+        actions.add(clear, actionConstraints);
+        actionConstraints.gridx = 2;
+        actionConstraints.weightx = 1.0;
+        actionConstraints.insets = new Insets(0, 0, 0, 0);
+        actions.add(signIn, actionConstraints);
 
-        card.add(fields, BorderLayout.CENTER);
-        card.add(actions, BorderLayout.SOUTH);
+        addCardRow(card, formStack, 0, 0);
+        addCardRow(card, error, 1, 4);
+        addCardRow(card, demoNote, 2, 16);
+        addCardRow(card, actions, 3, 0);
+
         add(card);
-
-        role.addActionListener(event -> {
-            applyRoleMode();
-            clearForm();
-        });
-        applyRoleMode();
-    }
-
-    public void prepare(User.Role selectedRole) {
-        if (selectedRole != null) role.setSelectedItem(selectedRole);
-        applyRoleMode();
+        applyMode();
         clearForm();
     }
 
-    /**
-     * macOS Aqua paints native buttons and ignores custom background colours on
-     * non-opaque buttons. BasicButtonUI with opaque backgrounds renders the
-     * explicit button colours consistently on macOS as well.
-     */
-    private JButton loginButton(String text, Color background, Color foreground, Color borderColor) {
-        JButton button = new JButton(text);
-        button.setUI(new BasicButtonUI());
-        button.setFont(UiTheme.BODY_BOLD);
-        button.setForeground(foreground);
-        button.setBackground(background);
-        button.setOpaque(true);
-        button.setContentAreaFilled(true);
-        button.setBorderPainted(true);
-        button.setFocusPainted(false);
-        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        button.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(borderColor),
-                BorderFactory.createEmptyBorder(11, 12, 11, 12)));
-        return button;
+    private void buildAdminForm() {
+        adminForm.setOpaque(false);
+        addFormRow(adminForm, UiSupport.heading("Administrator sign-in"), 0, 4);
+        addFormRow(adminForm, UiSupport.mutedLabel("Sign in with the classroom administrator account."), 1, 16);
+        addFormRow(adminForm, UiSupport.fieldLabel("Username"), 2, 4);
+        addFormRow(adminForm, adminUsername, 3, 12);
+        addFormRow(adminForm, UiSupport.fieldLabel("Password"), 4, 4);
+        addFormRow(adminForm, adminPassword, 5, 0);
     }
 
-    private GridBagConstraints rowConstraint(int row, int bottomGap) {
+    private void buildFarmerForm() {
+        farmerForm.setOpaque(false);
+        addFormRow(farmerForm, UiSupport.heading("Farmer sign-in"), 0, 4);
+        addFormRow(farmerForm, UiSupport.mutedLabel("Enter your registered Farmer ID to view your own records."), 1, 16);
+        addFormRow(farmerForm, UiSupport.fieldLabel("Farmer ID"), 2, 4);
+        addFormRow(farmerForm, farmerId, 3, 0);
+    }
+
+    private void addFormRow(JPanel form, Component component, int row, int bottomGap) {
         GridBagConstraints constraints = new GridBagConstraints();
         constraints.gridx = 0;
         constraints.gridy = row;
@@ -140,50 +121,53 @@ public class LoginPanel extends JPanel {
         constraints.fill = GridBagConstraints.HORIZONTAL;
         constraints.anchor = GridBagConstraints.WEST;
         constraints.insets = new Insets(0, 0, bottomGap, 0);
-        return constraints;
+        form.add(component, constraints);
     }
 
-    private void applyRoleMode() {
-        boolean adminMode = role.getSelectedItem() == User.Role.ADMIN;
-        usernameLabel.setText(adminMode ? "Username" : "Farmer ID");
-        passwordLabel.setVisible(adminMode);
-        password.setVisible(adminMode);
+    private void addCardRow(JPanel card, Component component, int row, int bottomGap) {
+        GridBagConstraints constraints = new GridBagConstraints();
+        constraints.gridx = 0;
+        constraints.gridy = row;
+        constraints.weightx = 1;
+        constraints.fill = GridBagConstraints.HORIZONTAL;
+        constraints.anchor = GridBagConstraints.WEST;
+        constraints.insets = new Insets(0, 0, bottomGap, 0);
+        card.add(component, constraints);
+    }
+
+    public void prepare(User.Role selectedRole) {
+        if (selectedRole != null) currentRole = selectedRole;
+        applyMode();
+        clearForm();
+    }
+
+    private void applyMode() {
+        boolean adminMode = currentRole == User.Role.ADMIN;
+        adminForm.setVisible(adminMode);
+        farmerForm.setVisible(!adminMode);
+        error.setText(" ");
         revalidate();
         repaint();
     }
 
     private void clearForm() {
-        username.setText("");
-        password.setText("");
+        adminUsername.setText("");
+        adminPassword.setText("");
+        farmerId.setText("");
         error.setText(" ");
-        username.requestFocusInWindow();
-    }
-
-    private JLabel label(String text) {
-        JLabel label = new JLabel(text);
-        label.setFont(UiTheme.BODY_BOLD);
-        label.setForeground(UiTheme.TEXT);
-        return label;
+        if (currentRole == User.Role.ADMIN) adminUsername.requestFocusInWindow();
+        else farmerId.requestFocusInWindow();
     }
 
     private void login() {
-        User.Role selectedRole = (User.Role) role.getSelectedItem();
-        if (selectedRole == null) {
-            error.setText("Select a role.");
-            return;
-        }
-
-        String enteredUsername = username.getText().trim();
-        if (enteredUsername.isEmpty()) {
-            error.setText(selectedRole == User.Role.ADMIN
-                    ? "Enter the administrator username."
-                    : "Enter your farmer ID.");
-            return;
-        }
-
         User user;
-        if (selectedRole == User.Role.ADMIN) {
-            String enteredPassword = new String(password.getPassword());
+        if (currentRole == User.Role.ADMIN) {
+            String enteredUsername = adminUsername.getText().trim();
+            if (enteredUsername.isEmpty()) {
+                error.setText("Enter the administrator username.");
+                return;
+            }
+            String enteredPassword = new String(adminPassword.getPassword());
             if (enteredPassword.isEmpty()) {
                 error.setText("Enter the administrator password.");
                 return;
@@ -194,7 +178,12 @@ public class LoginPanel extends JPanel {
                 return;
             }
         } else {
-            user = controller.authenticateFarmer(enteredUsername);
+            String enteredId = farmerId.getText().trim();
+            if (enteredId.isEmpty()) {
+                error.setText("Enter your farmer ID.");
+                return;
+            }
+            user = controller.authenticateFarmer(enteredId);
             if (user == null) {
                 error.setText("No farmer was found with that ID.");
                 return;

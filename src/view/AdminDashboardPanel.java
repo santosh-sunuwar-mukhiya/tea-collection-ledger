@@ -13,19 +13,24 @@ import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
-import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextField;
+import javax.swing.SwingConstants;
 import javax.swing.table.DefaultTableModel;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
+import java.awt.Color;
 import java.awt.Component;
-import java.awt.FlowLayout;
+import java.awt.Dimension;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
 import java.awt.GridLayout;
+import java.awt.Insets;
+import java.io.UncheckedIOException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.io.UncheckedIOException;
+import java.util.Map;
 
 public class AdminDashboardPanel extends JPanel {
     private final MainFrame frame;
@@ -37,6 +42,7 @@ public class AdminDashboardPanel extends JPanel {
     private final GradesModule grades;
     private final CollectionModule collections;
     private final PaymentsModule payments;
+    private final Map<String, JButton> navButtons = new HashMap<>();
 
     public AdminDashboardPanel(MainFrame frame, LedgerController controller) {
         this.frame = frame;
@@ -47,34 +53,10 @@ public class AdminDashboardPanel extends JPanel {
         collections = new CollectionModule();
         payments = new PaymentsModule();
         setLayout(new BorderLayout());
-        setBackground(UiTheme.LIGHT_GREEN);
+        setBackground(UiTheme.BACKGROUND);
 
-        JPanel header = new JPanel(new BorderLayout());
-        header.setBackground(UiTheme.DARK_GREEN);
-        header.setBorder(BorderFactory.createEmptyBorder(12, 22, 12, 18));
-        JLabel brand = new JLabel("ILAM TEA  /  ADMINISTRATION");
-        brand.setFont(UiTheme.BODY_BOLD);
-        brand.setForeground(UiTheme.WHITE);
-        JButton logout = UiSupport.button("Logout");
-        logout.setBackground(UiTheme.ACCENT);
-        logout.setForeground(UiTheme.DARK_GREEN);
-        logout.addActionListener(event -> frame.logout());
-        header.add(brand, BorderLayout.CENTER);
-        header.add(logout, BorderLayout.EAST);
-
-        JPanel sidebar = new JPanel(new GridLayout(7, 1, 0, 4));
-        sidebar.setBackground(UiTheme.DARK_GREEN);
-        sidebar.setBorder(BorderFactory.createEmptyBorder(18, 8, 18, 8));
-        JLabel menuTitle = new JLabel("  LEDGER MENU");
-        menuTitle.setFont(UiTheme.SMALL);
-        menuTitle.setForeground(UiTheme.SIDEBAR_TEXT);
-        sidebar.add(menuTitle);
-        addNavigation(sidebar, "Overview", "overview");
-        addNavigation(sidebar, "Farmers", "farmers");
-        addNavigation(sidebar, "Tea Grades & Rates", "grades");
-        addNavigation(sidebar, "Daily Collection", "collections");
-        addNavigation(sidebar, "Payments", "payments");
-        sidebar.add(new JLabel());
+        JPanel header = createHeader();
+        JPanel sidebar = createSidebar();
 
         moduleCards.add(overview, "overview");
         moduleCards.add(farmers, "farmers");
@@ -84,6 +66,53 @@ public class AdminDashboardPanel extends JPanel {
         add(header, BorderLayout.NORTH);
         add(sidebar, BorderLayout.WEST);
         add(moduleCards, BorderLayout.CENTER);
+        showModule("overview");
+    }
+
+    private JPanel createHeader() {
+        JPanel header = new JPanel(new BorderLayout(12, 0));
+        header.setBackground(UiTheme.PRIMARY);
+        header.setBorder(BorderFactory.createEmptyBorder(12, UiTheme.PAGE_MARGIN, 12, 20));
+
+        JPanel identity = new JPanel(new GridLayout(2, 1, 0, 1));
+        identity.setOpaque(false);
+        JLabel brand = new JLabel("Ilam Tea Leaf Collection Ledger");
+        brand.setFont(UiTheme.BRAND);
+        brand.setForeground(UiTheme.SURFACE);
+        JLabel section = new JLabel("Administration");
+        section.setFont(UiTheme.SMALL);
+        section.setForeground(UiTheme.PALE_TEXT);
+        identity.add(brand);
+        identity.add(section);
+
+        JButton logout = UiSupport.onDarkButton("Logout");
+        logout.addActionListener(event -> frame.logout());
+        header.add(identity, BorderLayout.CENTER);
+        header.add(logout, BorderLayout.EAST);
+        return header;
+    }
+
+    private JPanel createSidebar() {
+        JPanel sidebar = new JPanel();
+        sidebar.setLayout(new javax.swing.BoxLayout(sidebar, javax.swing.BoxLayout.Y_AXIS));
+        sidebar.setBackground(UiTheme.SIDEBAR_BG);
+        sidebar.setBorder(BorderFactory.createEmptyBorder(16, 10, 16, 10));
+        sidebar.setPreferredSize(new Dimension(UiTheme.SIDEBAR_WIDTH, 0));
+
+        JLabel menuTitle = new JLabel("LEDGER MENU");
+        menuTitle.setFont(UiTheme.SMALL_BOLD);
+        menuTitle.setForeground(UiTheme.SIDEBAR_MUTED);
+        menuTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
+        menuTitle.setBorder(BorderFactory.createEmptyBorder(0, 8, 8, 0));
+        sidebar.add(menuTitle);
+
+        addNavigation(sidebar, "Overview", "overview");
+        addNavigation(sidebar, "Farmers", "farmers");
+        addNavigation(sidebar, "Tea Grades & Rates", "grades");
+        addNavigation(sidebar, "Daily Collection", "collections");
+        addNavigation(sidebar, "Payments", "payments");
+        sidebar.add(javax.swing.Box.createVerticalGlue());
+        return sidebar;
     }
 
     public void refreshAll() {
@@ -92,38 +121,36 @@ public class AdminDashboardPanel extends JPanel {
         grades.refresh();
         collections.reload();
         payments.refresh();
-        moduleLayout.show(moduleCards, "overview");
+        showModule("overview");
     }
 
     private void addNavigation(JPanel sidebar, String label, String key) {
-        JButton button = UiSupport.sidebarButton(label);
+        JButton button = UiSupport.navButton(label);
+        button.setAlignmentX(Component.LEFT_ALIGNMENT);
+        button.setPreferredSize(new Dimension(UiTheme.SIDEBAR_WIDTH - 20, 36));
+        button.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
         button.addActionListener(event -> {
             if ("overview".equals(key)) overview.refresh();
             if ("farmers".equals(key)) farmers.reload();
             if ("grades".equals(key)) grades.refresh();
             if ("collections".equals(key)) collections.reload();
             if ("payments".equals(key)) payments.refresh();
-            moduleLayout.show(moduleCards, key);
+            showModule(key);
         });
+        navButtons.put(key, button);
         sidebar.add(button);
+        sidebar.add(javax.swing.Box.createVerticalStrut(4));
+    }
+
+    private void showModule(String key) {
+        moduleLayout.show(moduleCards, key);
+        for (Map.Entry<String, JButton> entry : navButtons.entrySet()) {
+            UiSupport.setNavActive(entry.getValue(), entry.getKey().equals(key));
+        }
     }
 
     private JPanel whitePanel(String title) {
-        JPanel panel = new JPanel(new BorderLayout(0, 10));
-        panel.setBackground(UiTheme.WHITE);
-        panel.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(UiTheme.BORDER),
-                BorderFactory.createEmptyBorder(14, 14, 14, 14)));
-        JLabel heading = new JLabel(title);
-        heading.setFont(UiTheme.BODY_BOLD);
-        heading.setForeground(UiTheme.DARK_GREEN);
-        panel.add(heading, BorderLayout.NORTH);
-        return panel;
-    }
-
-    private JPanel actionBar() {
-        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
-        panel.setBackground(UiTheme.LIGHT_GREEN);
-        return panel;
+        return UiSupport.card(title);
     }
 
     private void showError(Component parent, Exception exception) {
@@ -139,20 +166,31 @@ public class AdminDashboardPanel extends JPanel {
                 new String[]{"Record", "Farmer", "Date", "Grade", "Kg", "Amount", "Status"});
 
         private OverviewModule() {
-            super(new BorderLayout(0, 14));
-            setBackground(UiTheme.LIGHT_GREEN);
-            setBorder(BorderFactory.createEmptyBorder(20, 22, 22, 22));
+            super(new BorderLayout(0, UiTheme.SPACE_16));
+            setBackground(UiTheme.BACKGROUND);
+            setBorder(BorderFactory.createEmptyBorder(UiTheme.PAGE_MARGIN, UiTheme.PAGE_MARGIN,
+                    UiTheme.PAGE_MARGIN, UiTheme.PAGE_MARGIN));
             add(UiSupport.heading("Overview"), BorderLayout.NORTH);
-            JPanel center = new JPanel(new BorderLayout(0, 14));
-            center.setBackground(UiTheme.LIGHT_GREEN);
-            JPanel cards = new JPanel(new GridLayout(1, 4, 12, 0));
-            cards.setBackground(UiTheme.LIGHT_GREEN);
-            cards.add(metric("Total farmers", farmerCount));
-            cards.add(metric("Today's collection", todayKg));
-            cards.add(metric("Today's amount", todayAmount));
-            cards.add(metric("Pending payments", pendingAmount));
+
+            JPanel center = new JPanel(new BorderLayout(0, UiTheme.SPACE_16));
+            center.setOpaque(false);
+
+            // A 2x2 KPI grid keeps the large values readable at 900px width.
+            JPanel cards = new JPanel(new GridLayout(2, 2, UiTheme.SPACE_16, UiTheme.SPACE_16));
+            cards.setOpaque(false);
+            cards.add(UiSupport.metricCard("Total farmers", farmerCount));
+            cards.add(UiSupport.metricCard("Today's collection", todayKg));
+            cards.add(UiSupport.metricCard("Today's amount", todayAmount));
+            cards.add(UiSupport.metricCard("Pending payments", pendingAmount));
+
             JPanel latest = whitePanel("Five latest collection records");
-            latest.add(UiSupport.scroll(UiSupport.table(latestModel)), BorderLayout.CENTER);
+            JTable latestTable = UiSupport.table(latestModel);
+            UiSupport.setColumnWidths(latestTable, 65, 145, 90, 65, 55, 95, 70);
+            UiSupport.alignColumn(latestTable, 4, SwingConstants.RIGHT);
+            UiSupport.alignColumn(latestTable, 5, SwingConstants.RIGHT);
+            UiSupport.statusColumn(latestTable, 6);
+            latest.add(UiSupport.scroll(latestTable), BorderLayout.CENTER);
+
             center.add(cards, BorderLayout.NORTH);
             center.add(latest, BorderLayout.CENTER);
             add(center, BorderLayout.CENTER);
@@ -177,49 +215,68 @@ public class AdminDashboardPanel extends JPanel {
         private final DefaultTableModel tableModel = UiSupport.model(
                 new String[]{"Farmer ID", "Full name", "Phone", "Village / ward", "Joined"});
         private final JTable table = UiSupport.table(tableModel);
-        private final JTextField search = new JTextField(13);
-        private final JComboBox<String> searchMode = new JComboBox<>(new String[]{"Name (linear)", "ID (binary)"});
-        private final JComboBox<String> sortMode = new JComboBox<>(new String[]{"Name", "Total Quantity"});
-        private final JLabel algorithmLabel = new JLabel(" ");
+        private final JTextField search = UiSupport.textField(13);
+        private final JComboBox<String> searchMode = UiSupport.comboBox(
+                new String[]{"Name (linear)", "ID (binary)"});
+        private final JComboBox<String> sortMode = UiSupport.comboBox(
+                new String[]{"Name", "Total Quantity"});
+        private final JLabel algorithmLabel = UiSupport.mutedLabel(" ");
         private ArrayList<Farmer> displayedFarmers = new ArrayList<>();
 
         private FarmersModule() {
-            super(new BorderLayout(0, 12));
-            setBackground(UiTheme.LIGHT_GREEN);
-            setBorder(BorderFactory.createEmptyBorder(20, 22, 22, 22));
+            super(new BorderLayout(0, UiTheme.SPACE_12));
+            setBackground(UiTheme.BACKGROUND);
+            setBorder(BorderFactory.createEmptyBorder(UiTheme.PAGE_MARGIN, UiTheme.PAGE_MARGIN,
+                    UiTheme.PAGE_MARGIN, UiTheme.PAGE_MARGIN));
             add(UiSupport.heading("Farmers"), BorderLayout.NORTH);
-            JPanel body = new JPanel(new BorderLayout(0, 10));
-            body.setBackground(UiTheme.LIGHT_GREEN);
-            JPanel top = new JPanel(new BorderLayout(0, 7));
-            top.setBackground(UiTheme.LIGHT_GREEN);
-            JPanel controls = new JPanel(new GridLayout(2, 1, 0, 2));
-            controls.setBackground(UiTheme.LIGHT_GREEN);
-            JPanel searchControls = actionBar();
-            JPanel managementControls = actionBar();
-            JButton find = UiSupport.button("Search");
-            JButton reset = UiSupport.button("Show all");
-            JButton sort = UiSupport.button("Sort");
-            JButton add = UiSupport.button("Add Farmer");
-            JButton edit = UiSupport.button("Edit");
-            JButton delete = UiSupport.button("Delete");
-            searchControls.add(searchMode);
-            searchControls.add(search);
-            searchControls.add(find);
-            searchControls.add(reset);
-            managementControls.add(sortMode);
-            managementControls.add(sort);
-            managementControls.add(add);
-            managementControls.add(edit);
-            managementControls.add(delete);
-            controls.add(searchControls);
-            controls.add(managementControls);
-            algorithmLabel.setFont(UiTheme.SMALL);
-            algorithmLabel.setForeground(UiTheme.MUTED);
-            top.add(controls, BorderLayout.CENTER);
+
+            UiSupport.setColumnWidths(table, 75, 160, 110, 150, 95);
+
+            JPanel body = new JPanel(new BorderLayout(0, UiTheme.SPACE_12));
+            body.setOpaque(false);
+
+            JPanel toolbar = UiSupport.toolbarPanel();
+            JPanel searchRow = UiSupport.toolbarRow();
+            searchRow.add(UiSupport.fieldLabel("Search"));
+            searchRow.add(searchMode);
+            searchRow.add(search);
+            JButton find = UiSupport.secondaryButton("Search");
+            JButton reset = UiSupport.secondaryButton("Show All");
+            searchRow.add(find);
+            searchRow.add(reset);
+
+            JPanel secondRow = new JPanel(new BorderLayout(12, 0));
+            secondRow.setOpaque(false);
+            secondRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+            JPanel sortRow = UiSupport.toolbarRow();
+            sortRow.add(UiSupport.fieldLabel("Sort by"));
+            sortRow.add(sortMode);
+            JButton sort = UiSupport.secondaryButton("Sort");
+            sortRow.add(sort);
+            JPanel management = UiSupport.toolbarRow();
+            JButton add = UiSupport.primaryButton("Add Farmer");
+            JButton edit = UiSupport.secondaryButton("Edit");
+            JButton delete = UiSupport.destructiveButton("Delete");
+            management.add(add);
+            management.add(edit);
+            management.add(delete);
+            secondRow.add(sortRow, BorderLayout.WEST);
+            secondRow.add(management, BorderLayout.EAST);
+            toolbar.add(searchRow);
+            toolbar.add(secondRow);
+
+            JPanel top = new JPanel(new BorderLayout(0, 4));
+            top.setOpaque(false);
+            top.add(toolbar, BorderLayout.NORTH);
             top.add(algorithmLabel, BorderLayout.SOUTH);
+
+            JPanel tableCard = whitePanel("Farmer register");
+            tableCard.add(UiSupport.scroll(table), BorderLayout.CENTER);
+
             body.add(top, BorderLayout.NORTH);
-            body.add(UiSupport.scroll(table), BorderLayout.CENTER);
+            body.add(tableCard, BorderLayout.CENTER);
             add(body, BorderLayout.CENTER);
+
             find.addActionListener(event -> findFarmers());
             reset.addActionListener(event -> reload());
             sort.addActionListener(event -> sortFarmers());
@@ -275,17 +332,23 @@ public class AdminDashboardPanel extends JPanel {
         }
 
         private void showFarmerDialog(Farmer existing) {
-            JTextField id = new JTextField(existing == null ? "" : existing.getFarmerId());
-            JTextField name = new JTextField(existing == null ? "" : existing.getFullName());
-            JTextField phone = new JTextField(existing == null ? "" : existing.getPhone());
-            JTextField village = new JTextField(existing == null ? "" : existing.getVillageWard());
-            JTextField joined = new JTextField(existing == null ? LocalDate.now().toString() : existing.getJoinedDate());
-            JPanel form = new JPanel(new GridLayout(5, 2, 8, 8));
-            form.add(new JLabel("Farmer ID")); form.add(id);
-            form.add(new JLabel("Full name")); form.add(name);
-            form.add(new JLabel("Phone (10 digits)")); form.add(phone);
-            form.add(new JLabel("Village / ward")); form.add(village);
-            form.add(new JLabel("Joined date (yyyy-MM-dd)")); form.add(joined);
+            JTextField id = UiSupport.textField(18);
+            JTextField name = UiSupport.textField(18);
+            JTextField phone = UiSupport.textField(18);
+            JTextField village = UiSupport.textField(18);
+            JTextField joined = UiSupport.textField(18);
+            id.setText(existing == null ? "" : existing.getFarmerId());
+            name.setText(existing == null ? "" : existing.getFullName());
+            phone.setText(existing == null ? "" : existing.getPhone());
+            village.setText(existing == null ? "" : existing.getVillageWard());
+            joined.setText(existing == null ? LocalDate.now().toString() : existing.getJoinedDate());
+            JPanel form = new JPanel(new GridLayout(5, 2, 10, 8));
+            form.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+            form.add(UiSupport.fieldLabel("Farmer ID")); form.add(id);
+            form.add(UiSupport.fieldLabel("Full name")); form.add(name);
+            form.add(UiSupport.fieldLabel("Phone (10 digits)")); form.add(phone);
+            form.add(UiSupport.fieldLabel("Village / ward")); form.add(village);
+            form.add(UiSupport.fieldLabel("Joined date (yyyy-MM-dd)")); form.add(joined);
             int choice = JOptionPane.showConfirmDialog(this, form,
                     existing == null ? "Add farmer" : "Edit farmer", JOptionPane.OK_CANCEL_OPTION,
                     JOptionPane.PLAIN_MESSAGE);
@@ -337,27 +400,45 @@ public class AdminDashboardPanel extends JPanel {
     }
 
     private class GradesModule extends JPanel {
-        private final DefaultTableModel tableModel = UiSupport.model(new String[]{"Tea grade", "Current rate (NPR / kg)"});
+        private final DefaultTableModel tableModel = UiSupport.model(
+                new String[]{"Tea grade", "Current rate (NPR / kg)"});
         private final JTable table = UiSupport.table(tableModel);
 
         private GradesModule() {
-            super(new BorderLayout(0, 12));
-            setBackground(UiTheme.LIGHT_GREEN);
-            setBorder(BorderFactory.createEmptyBorder(20, 22, 22, 22));
+            super(new BorderLayout(0, UiTheme.SPACE_12));
+            setBackground(UiTheme.BACKGROUND);
+            setBorder(BorderFactory.createEmptyBorder(UiTheme.PAGE_MARGIN, UiTheme.PAGE_MARGIN,
+                    UiTheme.PAGE_MARGIN, UiTheme.PAGE_MARGIN));
             add(UiSupport.heading("Tea Grades & Rates"), BorderLayout.NORTH);
-            JPanel body = new JPanel(new BorderLayout(0, 12));
-            body.setBackground(UiTheme.LIGHT_GREEN);
-            JPanel rates = whitePanel("Active purchase rates");
-            rates.add(UiSupport.scroll(table), BorderLayout.CENTER);
-            JPanel actions = actionBar();
-            JButton edit = UiSupport.button("Edit selected rate");
-            JLabel note = new JLabel("New collection records use the current rate; existing records keep their recorded rate.");
-            note.setFont(UiTheme.SMALL);
-            note.setForeground(UiTheme.MUTED);
-            actions.add(edit);
-            actions.add(note);
-            body.add(actions, BorderLayout.NORTH);
-            body.add(rates, BorderLayout.CENTER);
+
+            UiSupport.setColumnWidths(table, 230, 180);
+            UiSupport.alignColumn(table, 1, SwingConstants.RIGHT);
+
+            JPanel ratesCard = new JPanel(new BorderLayout(0, UiTheme.SPACE_12));
+            ratesCard.setBackground(UiTheme.SURFACE);
+            ratesCard.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(UiTheme.BORDER),
+                    BorderFactory.createEmptyBorder(16, 18, 16, 18)));
+
+            JButton edit = UiSupport.primaryButton("Edit Selected Rate");
+            JPanel header = new JPanel(new BorderLayout(12, 0));
+            header.setOpaque(false);
+            header.add(UiSupport.sectionTitle("Active purchase rates"), BorderLayout.CENTER);
+            header.add(edit, BorderLayout.EAST);
+
+            JPanel headerArea = new JPanel(new BorderLayout(0, 6));
+            headerArea.setOpaque(false);
+            headerArea.add(header, BorderLayout.NORTH);
+            headerArea.add(UiSupport.mutedLabel(
+                    "New collection records use the current rate; existing records keep their recorded rate."),
+                    BorderLayout.SOUTH);
+
+            ratesCard.add(headerArea, BorderLayout.NORTH);
+            ratesCard.add(UiSupport.compactScroll(table, 4, 600), BorderLayout.CENTER);
+
+            JPanel body = new JPanel(new BorderLayout());
+            body.setOpaque(false);
+            body.add(ratesCard, BorderLayout.NORTH);
             add(body, BorderLayout.CENTER);
             edit.addActionListener(event -> editRate());
         }
@@ -395,72 +476,103 @@ public class AdminDashboardPanel extends JPanel {
     private class CollectionModule extends JPanel {
         private final JComboBox<Farmer> farmerChoice = new JComboBox<>();
         private final JComboBox<String> gradeChoice = new JComboBox<>();
-        private final JTextField weight = new JTextField(7);
-        private final JTextField date = new JTextField(LocalDate.now().toString(), 10);
+        private final JTextField weight = UiSupport.textField(7);
+        private final JTextField date = UiSupport.textField(10);
         private final JLabel calculatedAmount = new JLabel("Amount: NPR 0.00");
-        private final JTextField dateFilter = new JTextField(10);
-        private final JComboBox<String> sortField = new JComboBox<>(new String[]{"Date", "Weight", "Amount"});
-        private final JLabel algorithmLabel = new JLabel(" ");
+        private final JTextField dateFilter = UiSupport.textField(10);
+        private final JComboBox<String> sortField = UiSupport.comboBox(
+                new String[]{"Date", "Weight", "Amount"});
+        private final JLabel algorithmLabel = UiSupport.mutedLabel(" ");
         private final DefaultTableModel tableModel = UiSupport.model(
                 new String[]{"Record", "Farmer", "Date", "Grade", "Kg", "Rate / kg", "Amount", "Status"});
         private final JTable table = UiSupport.table(tableModel);
         private ArrayList<CollectionRecord> displayedRecords = new ArrayList<>();
 
         private CollectionModule() {
-            super(new BorderLayout(0, 12));
-            setBackground(UiTheme.LIGHT_GREEN);
-            setBorder(BorderFactory.createEmptyBorder(20, 22, 22, 22));
+            super(new BorderLayout(0, UiTheme.SPACE_12));
+            setBackground(UiTheme.BACKGROUND);
+            setBorder(BorderFactory.createEmptyBorder(UiTheme.PAGE_MARGIN, UiTheme.PAGE_MARGIN,
+                    UiTheme.PAGE_MARGIN, UiTheme.PAGE_MARGIN));
             add(UiSupport.heading("Daily Collection"), BorderLayout.NORTH);
-            JPanel body = new JPanel(new BorderLayout(0, 10));
-            body.setBackground(UiTheme.LIGHT_GREEN);
-            JPanel top = new JPanel(new BorderLayout(0, 8));
-            top.setBackground(UiTheme.LIGHT_GREEN);
-            JPanel form = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6));
-            form.setBackground(UiTheme.WHITE);
-            form.setBorder(BorderFactory.createLineBorder(UiTheme.BORDER));
-            form.add(new JLabel("Farmer"));
-            form.add(farmerChoice);
-            form.add(new JLabel("Grade"));
-            form.add(gradeChoice);
-            form.add(new JLabel("Weight kg"));
-            form.add(weight);
-            form.add(new JLabel("Date"));
-            form.add(date);
-            form.add(calculatedAmount);
-            JButton add = UiSupport.button("Add collection");
-            form.add(add);
-            JPanel actions = actionBar();
-            JButton filter = UiSupport.button("Filter date");
-            JButton showAll = UiSupport.button("Show all");
-            JButton sort = UiSupport.button("Sort");
-            JButton delete = UiSupport.button("Delete selected");
-            actions.add(new JLabel("Date (yyyy-MM-dd)"));
-            actions.add(dateFilter);
-            actions.add(filter);
-            actions.add(showAll);
-            actions.add(new JLabel("Sort by"));
-            actions.add(sortField);
-            actions.add(sort);
-            actions.add(delete);
-            JPanel status = new JPanel(new BorderLayout());
-            status.setBackground(UiTheme.LIGHT_GREEN);
-            algorithmLabel.setFont(UiTheme.SMALL);
-            algorithmLabel.setForeground(UiTheme.MUTED);
-            status.add(actions, BorderLayout.CENTER);
-            status.add(algorithmLabel, BorderLayout.SOUTH);
-            top.add(form, BorderLayout.NORTH);
-            top.add(status, BorderLayout.SOUTH);
+
+            date.setText(LocalDate.now().toString());
+            UiSupport.styleCombo(farmerChoice);
+            UiSupport.styleCombo(gradeChoice);
+            calculatedAmount.setFont(UiTheme.BODY_BOLD);
+            calculatedAmount.setForeground(UiTheme.PRIMARY);
+
+            UiSupport.fixedColumnWidths(table, 70, 150, 90, 65, 60, 85, 100, 75);
+            UiSupport.alignColumn(table, 4, SwingConstants.RIGHT);
+            UiSupport.alignColumn(table, 5, SwingConstants.RIGHT);
+            UiSupport.alignColumn(table, 6, SwingConstants.RIGHT);
+            UiSupport.statusColumn(table, 7);
+
+            JPanel formCard = new JPanel(new BorderLayout(0, UiTheme.SPACE_12));
+            formCard.setBackground(UiTheme.SURFACE);
+            formCard.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(UiTheme.BORDER),
+                    BorderFactory.createEmptyBorder(14, 16, 14, 16)));
+
+            JPanel fields = new JPanel(new GridBagLayout());
+            fields.setOpaque(false);
+            addFormField(fields, "Farmer", farmerChoice, 0, 1.2, 10);
+            addFormField(fields, "Grade", gradeChoice, 1, 0.9, 10);
+            addFormField(fields, "Weight (kg)", weight, 2, 0.6, 10);
+            addFormField(fields, "Date", date, 3, 0.8, 0);
+
+            JPanel formActions = new JPanel(new BorderLayout(12, 0));
+            formActions.setOpaque(false);
+            formActions.add(calculatedAmount, BorderLayout.WEST);
+            JButton add = UiSupport.primaryButton("Add Collection");
+            formActions.add(add, BorderLayout.EAST);
+            formCard.add(fields, BorderLayout.CENTER);
+            formCard.add(formActions, BorderLayout.SOUTH);
+
+            JPanel filterCard = UiSupport.toolbarPanel();
+            JPanel filterRow = UiSupport.toolbarRow();
+            filterRow.add(UiSupport.fieldLabel("Date (yyyy-MM-dd)"));
+            filterRow.add(dateFilter);
+            JButton filter = UiSupport.secondaryButton("Filter Date");
+            JButton showAll = UiSupport.secondaryButton("Show All");
+            filterRow.add(filter);
+            filterRow.add(showAll);
+
+            JPanel sortRow = UiSupport.toolbarRow();
+            sortRow.add(UiSupport.fieldLabel("Sort by"));
+            sortRow.add(sortField);
+            JButton sort = UiSupport.secondaryButton("Sort");
+            JButton delete = UiSupport.destructiveButton("Delete Selected");
+            sortRow.add(sort);
+            sortRow.add(delete);
+            filterCard.add(filterRow);
+            filterCard.add(sortRow);
+
+            JPanel filterArea = new JPanel(new BorderLayout(0, 6));
+            filterArea.setOpaque(false);
+            filterArea.add(filterCard, BorderLayout.NORTH);
+            filterArea.add(algorithmLabel, BorderLayout.SOUTH);
+
+            JPanel topArea = new JPanel(new BorderLayout(0, UiTheme.SPACE_12));
+            topArea.setOpaque(false);
+            topArea.add(formCard, BorderLayout.NORTH);
+            topArea.add(filterArea, BorderLayout.CENTER);
+
             JPanel tablePanel = whitePanel("Collection entries");
             tablePanel.add(UiSupport.scroll(table), BorderLayout.CENTER);
-            body.add(top, BorderLayout.NORTH);
+
+            JPanel body = new JPanel(new BorderLayout(0, UiTheme.SPACE_12));
+            body.setOpaque(false);
+            body.add(topArea, BorderLayout.NORTH);
             body.add(tablePanel, BorderLayout.CENTER);
             add(body, BorderLayout.CENTER);
 
             farmerChoice.setRenderer((list, value, index, selected, focused) -> {
                 JLabel label = new JLabel(value == null ? "" : value.getFarmerId() + " - " + value.getFullName());
                 label.setOpaque(true);
-                label.setBackground(selected ? UiTheme.LIGHT_GREEN : UiTheme.WHITE);
+                label.setBackground(selected ? new Color(0xE3EFDF) : UiTheme.SURFACE);
+                label.setForeground(UiTheme.TEXT);
                 label.setFont(UiTheme.BODY);
+                label.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
                 return label;
             });
             farmerChoice.addActionListener(event -> updateAmount());
@@ -478,6 +590,27 @@ public class AdminDashboardPanel extends JPanel {
             showAll.addActionListener(event -> reload());
             sort.addActionListener(event -> sortCollections());
             delete.addActionListener(event -> deleteCollection());
+        }
+
+        private void addFormField(JPanel panel, String labelText, Component field,
+                                  int column, double weightx, int rightGap) {
+            GridBagConstraints labelConstraints = new GridBagConstraints();
+            labelConstraints.gridx = column;
+            labelConstraints.gridy = 0;
+            labelConstraints.weightx = weightx;
+            labelConstraints.fill = GridBagConstraints.HORIZONTAL;
+            labelConstraints.anchor = GridBagConstraints.WEST;
+            labelConstraints.insets = new Insets(0, 0, 4, rightGap);
+            panel.add(UiSupport.fieldLabel(labelText), labelConstraints);
+
+            GridBagConstraints fieldConstraints = new GridBagConstraints();
+            fieldConstraints.gridx = column;
+            fieldConstraints.gridy = 1;
+            fieldConstraints.weightx = weightx;
+            fieldConstraints.fill = GridBagConstraints.HORIZONTAL;
+            fieldConstraints.anchor = GridBagConstraints.WEST;
+            fieldConstraints.insets = new Insets(0, 0, 0, rightGap);
+            panel.add(field, fieldConstraints);
         }
 
         private void reload() {
@@ -586,29 +719,50 @@ public class AdminDashboardPanel extends JPanel {
         private final DefaultTableModel historyModel = UiSupport.model(
                 new String[]{"Payment ID", "Farmer ID", "Amount (NPR)", "Date", "Method"});
         private final JTable pendingTable = UiSupport.table(pendingModel);
-        private final JComboBox<String> method = new JComboBox<>(new String[]{"Cash", "Bank Transfer", "eSewa"});
+        private final JTable historyTable = UiSupport.table(historyModel);
+        private final JComboBox<String> method = UiSupport.comboBox(
+                new String[]{"Cash", "Bank Transfer", "eSewa"});
+        private final JLabel selectionLabel = UiSupport.mutedLabel("No farmer selected");
 
         private PaymentsModule() {
-            super(new BorderLayout(0, 12));
-            setBackground(UiTheme.LIGHT_GREEN);
-            setBorder(BorderFactory.createEmptyBorder(20, 22, 22, 22));
+            super(new BorderLayout(0, UiTheme.SPACE_12));
+            setBackground(UiTheme.BACKGROUND);
+            setBorder(BorderFactory.createEmptyBorder(UiTheme.PAGE_MARGIN, UiTheme.PAGE_MARGIN,
+                    UiTheme.PAGE_MARGIN, UiTheme.PAGE_MARGIN));
             add(UiSupport.heading("Payments"), BorderLayout.NORTH);
-            JPanel body = new JPanel(new GridLayout(2, 1, 0, 12));
-            body.setBackground(UiTheme.LIGHT_GREEN);
-            JPanel pending = whitePanel("Farmers with unpaid collection balances");
+
+            UiSupport.setColumnWidths(pendingTable, 85, 230, 160);
+            UiSupport.alignColumn(pendingTable, 2, SwingConstants.RIGHT);
+            UiSupport.setColumnWidths(historyTable, 90, 90, 140, 110, 130);
+            UiSupport.alignColumn(historyTable, 2, SwingConstants.RIGHT);
+
+            JPanel body = new JPanel(new GridLayout(2, 1, 0, UiTheme.SPACE_16));
+            body.setOpaque(false);
+
+            JPanel pending = whitePanel("Unpaid farmer balances");
             pending.add(UiSupport.scroll(pendingTable), BorderLayout.CENTER);
-            JPanel controls = actionBar();
-            JButton pay = UiSupport.button("Pay selected farmer");
-            controls.add(new JLabel("Method"));
-            controls.add(method);
-            controls.add(pay);
-            pending.add(controls, BorderLayout.SOUTH);
+
+            // A single compact footer keeps the unpaid table usable at 900x600.
+            JPanel footer = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 8, 0));
+            footer.setOpaque(false);
+            footer.add(selectionLabel);
+            footer.add(UiSupport.fieldLabel("Payment method"));
+            footer.add(method);
+            JButton pay = UiSupport.primaryButton("Pay Selected Farmer");
+            footer.add(pay);
+            pending.add(footer, BorderLayout.SOUTH);
+
             JPanel history = whitePanel("Payment history");
-            history.add(UiSupport.scroll(UiSupport.table(historyModel)), BorderLayout.CENTER);
+            history.add(UiSupport.scroll(historyTable), BorderLayout.CENTER);
+
             body.add(pending);
             body.add(history);
             add(body, BorderLayout.CENTER);
+
             pay.addActionListener(event -> paySelected());
+            pendingTable.getSelectionModel().addListSelectionListener(event -> {
+                if (!event.getValueIsAdjusting()) updateSelectionLabel();
+            });
         }
 
         private void refresh() {
@@ -625,6 +779,18 @@ public class AdminDashboardPanel extends JPanel {
                 historyModel.addRow(new Object[]{payment.getPaymentId(), payment.getFarmerId(),
                         UiSupport.npr(payment.getTotalAmount()), payment.getDate(), payment.getMethod()});
             }
+            pendingTable.clearSelection();
+            selectionLabel.setText("No farmer selected");
+        }
+
+        private void updateSelectionLabel() {
+            int row = pendingTable.getSelectedRow();
+            if (row < 0 || row >= pendingModel.getRowCount()) {
+                selectionLabel.setText("No farmer selected");
+                return;
+            }
+            selectionLabel.setText("Selected: " + pendingModel.getValueAt(row, 0) + " - "
+                    + pendingModel.getValueAt(row, 1));
         }
 
         private void paySelected() {
@@ -648,21 +814,6 @@ public class AdminDashboardPanel extends JPanel {
                 showError(this, exception);
             }
         }
-    }
-
-    private JPanel metric(String title, JLabel value) {
-        JPanel panel = new JPanel(new GridLayout(2, 1, 0, 8));
-        panel.setBackground(UiTheme.WHITE);
-        panel.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(UiTheme.BORDER),
-                BorderFactory.createEmptyBorder(14, 14, 14, 14)));
-        JLabel caption = new JLabel(title);
-        caption.setFont(UiTheme.BODY);
-        caption.setForeground(UiTheme.MUTED);
-        value.setFont(UiTheme.BODY_BOLD);
-        value.setForeground(UiTheme.DARK_GREEN);
-        panel.add(caption);
-        panel.add(value);
-        return panel;
     }
 
     private String farmerLabel(String farmerId) {

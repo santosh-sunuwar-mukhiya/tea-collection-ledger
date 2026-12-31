@@ -1,7 +1,6 @@
 package model;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
@@ -9,12 +8,13 @@ import java.util.Queue;
 import java.util.Set;
 
 public class DataStore {
+    private static final String RESERVED_ADMIN_ID = "admin";
+
     private final TeaGrade[] grades = new TeaGrade[4];
     private final ArrayList<Farmer> farmers = new ArrayList<>();
     private final List<CollectionRecord> collectionRecords = new ArrayList<>();
     private final Queue<CollectionRecord> recentCollectionRecords = new LinkedList<>();
     private final ArrayList<Payment> payments = new ArrayList<>();
-    private final HashMap<String, User> users = new HashMap<>();
 
     public TeaGrade[] getGrades() {
         TeaGrade[] copies = new TeaGrade[grades.length];
@@ -43,7 +43,6 @@ public class DataStore {
         for (Payment payment : payments) copies.add(copyPayment(payment));
         return copies;
     }
-    public HashMap<String, User> getUsers() { return new HashMap<>(users); }
 
     public DataStore copy() {
         DataStore copy = new DataStore();
@@ -60,7 +59,6 @@ public class DataStore {
             copy.recentCollectionRecords.add(copy.collectionRecords.get(i));
         }
         for (Payment payment : payments) copy.payments.add(copyPayment(payment));
-        copy.users.putAll(users);
         return copy;
     }
 
@@ -111,10 +109,14 @@ public class DataStore {
         if (hasFarmerId(storedFarmer.getFarmerId())) {
             throw new IllegalArgumentException("Farmer ID already exists.");
         }
-        if (findUser(storedFarmer.getFarmerId()) != null) {
-            throw new IllegalArgumentException("Farmer ID is already reserved by a username.");
+        if (isReservedFarmerId(storedFarmer.getFarmerId())) {
+            throw new IllegalArgumentException("Farmer ID is reserved for the administrator login.");
         }
         insertFarmer(storedFarmer);
+    }
+
+    private static boolean isReservedFarmerId(String farmerId) {
+        return RESERVED_ADMIN_ID.equalsIgnoreCase(farmerId);
     }
 
     private void insertFarmer(Farmer storedFarmer) {
@@ -156,28 +158,7 @@ public class DataStore {
         boolean renamed = !oldFarmerId.equalsIgnoreCase(newFarmerId);
         Farmer conflictingFarmer = findFarmerInternal(newFarmerId);
         if (conflictingFarmer != null && conflictingFarmer != existing) return false;
-
-        User farmerUser = findUser(oldFarmerId);
-        if (farmerUser != null && (farmerUser.getRole() != User.Role.FARMER
-                || farmerUser.getLinkedFarmerId() == null
-                || !farmerUser.getLinkedFarmerId().equalsIgnoreCase(oldFarmerId))) {
-            farmerUser = null;
-        }
-        User conflictingUser = findUser(newFarmerId);
-        if (renamed && conflictingUser != null) return false;
-
-        ArrayList<User> linkedFarmerUsers = new ArrayList<>();
-        ArrayList<User> updatedFarmerUsers = new ArrayList<>();
-        if (renamed) {
-            for (User user : users.values()) {
-                if (user.getRole() == User.Role.FARMER && user.getLinkedFarmerId() != null
-                        && user.getLinkedFarmerId().equalsIgnoreCase(oldFarmerId)) {
-                    linkedFarmerUsers.add(user);
-                    String username = user == farmerUser ? newFarmerId : user.getUsername();
-                    updatedFarmerUsers.add(user.withIdentity(username, newFarmerId));
-                }
-            }
-        }
+        if (isReservedFarmerId(newFarmerId)) return false;
 
         farmers.remove(existing);
         insertFarmer(copyFarmer(updated));
@@ -192,11 +173,6 @@ public class DataStore {
                     payment.setFarmerId(newFarmerId);
                 }
             }
-            for (int i = 0; i < linkedFarmerUsers.size(); i++) {
-                removeUser(linkedFarmerUsers.get(i).getUsername());
-                User updatedUser = updatedFarmerUsers.get(i);
-                users.put(updatedUser.getUsername(), updatedUser);
-            }
         }
         return true;
     }
@@ -205,44 +181,7 @@ public class DataStore {
         if (farmer == null || hasCollectionRecordsForFarmer(farmer.getFarmerId())
                 || hasPaymentsForFarmer(farmer.getFarmerId())) return false;
         farmers.remove(farmer);
-        users.values().removeIf(user -> user.getRole() == User.Role.FARMER
-                && (user.getUsername().equalsIgnoreCase(farmer.getFarmerId())
-                || farmer.getFarmerId().equalsIgnoreCase(user.getLinkedFarmerId())));
         return true;
-    }
-    public void addUser(User user) {
-        if (user == null) throw new IllegalArgumentException("User is required.");
-        if (findUser(user.getUsername()) != null) {
-            throw new IllegalArgumentException("Username already exists.");
-        }
-        Farmer usernameFarmer = findFarmerInternal(user.getUsername());
-        if (usernameFarmer != null
-                && (user.getRole() != User.Role.FARMER
-                || user.getLinkedFarmerId() == null
-                || !usernameFarmer.getFarmerId().equalsIgnoreCase(user.getLinkedFarmerId()))) {
-            throw new IllegalArgumentException("Username conflicts with an existing farmer ID.");
-        }
-        if (user.getRole() == User.Role.FARMER
-                && (user.getLinkedFarmerId() == null || findFarmerInternal(user.getLinkedFarmerId()) == null)) {
-            throw new IllegalArgumentException("Farmer account must reference an existing farmer.");
-        }
-        users.put(user.getUsername(), user);
-    }
-    public void removeUser(String username) {
-        String matchingUsername = findUsernameKey(username);
-        if (matchingUsername != null) users.remove(matchingUsername);
-    }
-    public User findUser(String username) {
-        String matchingUsername = findUsernameKey(username);
-        return matchingUsername == null ? null : users.get(matchingUsername);
-    }
-
-    private String findUsernameKey(String username) {
-        if (username == null) return null;
-        for (String existingUsername : users.keySet()) {
-            if (existingUsername.equalsIgnoreCase(username)) return existingUsername;
-        }
-        return null;
     }
 
     public void addCollectionRecord(CollectionRecord record) {

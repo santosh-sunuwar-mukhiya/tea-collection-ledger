@@ -52,12 +52,19 @@ The ANT compiler targets Java 17, and `build.xml` uses only relative project pat
 ## Demo sign-in
 
 - Administrator: username `admin`, password `admin123`
-- Farmers: username is the farmer ID (`F001` through `F012`), password `1234`
+- Farmer: enter the farmer ID only (for example `F001`). No password is required; the ID must match an existing farmer record.
+
+This is classroom demonstration authentication only, not production security. The administrator
+password is hard-coded in the controller, and a farmer ID is an identifier rather than a secret
+password. The ledger file does not store user accounts, passwords, PINs, salts, or hashes.
 
 The ledger is saved in `~/IlamTeaLedger/ledger.properties`, independently of the project folder.
-On first startup, the application initializes demo data and saves it there. Later startups restore
-the saved ledger. If the file cannot be read or initialized, the application displays an error and
-does not open a dashboard.
+On first startup, the application initializes demo data and saves it in format version 2. Later
+startups restore the saved ledger. A valid version 1 ledger is migrated to version 2 immediately
+during startup using an atomic file replacement, removing the legacy user and credential
+properties while preserving the ledger data. If the file cannot be read, initialized, or migrated,
+the application displays an error and does not open a dashboard, and an existing file is left
+unchanged.
 
 Successful farmer, grade, collection, and payment changes are saved automatically. A failed save
 leaves the active in-memory ledger unchanged; the Swing interface reports that the change could not
@@ -67,7 +74,8 @@ system only: no database or external library is required.
 ## Feature checklist
 
 - [x] Ilam tea home page with current grade rates and role-specific sign-in
-- [x] Role validation through an in-memory username `HashMap` with salted PBKDF2 password hashes
+- [x] Classroom demo authentication: hard-coded admin credentials and farmer-ID-only access (not production security)
+- [x] Version 2 persistent ledger format with automatic version 1 migration and no stored credentials
 - [x] Admin overview with farmer count, today's totals, pending balance, and latest records
 - [x] Farmer add/edit/delete with unique IDs, phone/date validation, and delete confirmation
 - [x] Farmer name and ID searches, plus name and total-quantity sorting

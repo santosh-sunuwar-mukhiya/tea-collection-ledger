@@ -20,6 +20,9 @@ import java.util.Queue;
 import java.util.function.Function;
 
 public class LedgerController {
+    private static final String DEMO_ADMIN_USERNAME = "admin";
+    private static final String DEMO_ADMIN_PASSWORD = "admin123";
+
     private DataStore store;
     private final File persistenceFile;
     private User authenticatedUser;
@@ -36,20 +39,46 @@ public class LedgerController {
         this.persistenceFile = persistenceFile;
     }
 
-    public User authenticate(String username, String password, User.Role role) {
+    /**
+     * Classroom demo administrator login. The credentials are intentionally
+     * hard-coded and are not stored in the ledger file.
+     */
+    public User authenticateAdmin(String username, String password) {
         authenticatedUser = null;
-        if (username == null || username.trim().isEmpty() || password == null || password.isEmpty() || role == null) {
+        if (username == null || username.trim().isEmpty()
+                || password == null || password.isEmpty()) {
             return null;
         }
-        User user = store.findUser(username.trim());
-        if (user == null || !user.passwordMatches(password) || user.getRole() != role) return null;
-        authenticatedUser = user;
-        return user;
+        if (!DEMO_ADMIN_USERNAME.equals(username.trim())
+                || !DEMO_ADMIN_PASSWORD.equals(password)) {
+            return null;
+        }
+        User admin = new User(DEMO_ADMIN_USERNAME, User.Role.ADMIN, null);
+        authenticatedUser = admin;
+        return admin;
     }
 
+    /**
+     * Farmer sign-in uses the existing farmer record only. The lookup is
+     * case-insensitive, but the session stores the canonical ID from the record.
+     */
+    public User authenticateFarmer(String farmerId) {
+        authenticatedUser = null;
+        if (farmerId == null || farmerId.trim().isEmpty()) return null;
+        Farmer farmer = store.findFarmer(farmerId.trim());
+        if (farmer == null) return null;
+        String canonicalFarmerId = farmer.getFarmerId();
+        User farmerUser = new User(canonicalFarmerId, User.Role.FARMER, canonicalFarmerId);
+        authenticatedUser = farmerUser;
+        return farmerUser;
+    }
+
+    /**
+     * Session checks compare the exact active session object, not a freshly
+     * created User with the same fields.
+     */
     public boolean isAuthenticated(User user) {
-        return user != null && authenticatedUser == user
-                && store.findUser(user.getUsername()) == user;
+        return user != null && authenticatedUser == user;
     }
 
     public void logout() { authenticatedUser = null; }
@@ -94,11 +123,10 @@ public class LedgerController {
         String normalizedId = farmerId.trim().toUpperCase();
         Farmer farmer = new Farmer(normalizedId, name.trim(), phone.trim(), village.trim(), joinedDate.trim());
         mutateStore(candidate -> {
-            if (candidate.hasFarmerId(normalizedId) || candidate.findUser(normalizedId) != null) {
+            if (candidate.hasFarmerId(normalizedId)) {
                 throw new IllegalArgumentException("Farmer ID already exists or is reserved.");
             }
             candidate.addFarmer(farmer);
-            candidate.addUser(new User(farmer.getFarmerId(), "1234", User.Role.FARMER, farmer.getFarmerId()));
             return null;
         });
     }
@@ -108,7 +136,6 @@ public class LedgerController {
         requireAdmin();
         requireText(originalId, "Original farmer ID");
         validateFarmer(farmerId, name, phone, village, joinedDate);
-        User previousFarmerUser = store.findUser(originalId);
         Farmer existing = store.findFarmer(originalId);
         if (existing == null) throw new IllegalArgumentException("Farmer was not found.");
 
@@ -117,8 +144,7 @@ public class LedgerController {
         boolean renamed = !originalFarmerId.equalsIgnoreCase(normalizedId);
         Farmer updated = new Farmer(normalizedId, name.trim(), phone.trim(), village.trim(), joinedDate.trim());
         mutateStore(candidate -> {
-            if (renamed
-                    && (candidate.hasFarmerId(normalizedId) || candidate.findUser(normalizedId) != null)) {
+            if (renamed && candidate.hasFarmerId(normalizedId)) {
                 throw new IllegalArgumentException("Farmer ID already exists or is reserved.");
             }
             if (!candidate.updateFarmer(originalFarmerId, updated)) {
@@ -129,9 +155,6 @@ public class LedgerController {
             }
             return null;
         });
-        if (renamed && authenticatedUser == previousFarmerUser && previousFarmerUser != null) {
-            authenticatedUser = store.findUser(normalizedId);
-        }
     }
 
     public void deleteFarmer(String farmerId) {
@@ -394,8 +417,7 @@ public class LedgerController {
     }
 
     private User requireAuthenticated() {
-        if (authenticatedUser == null
-                || store.findUser(authenticatedUser.getUsername()) != authenticatedUser) {
+        if (authenticatedUser == null) {
             throw new SecurityException("Sign in is required.");
         }
         return authenticatedUser;

@@ -10,7 +10,6 @@ import model.User;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Queue;
 
@@ -35,13 +34,13 @@ public final class LedgerControllerTest {
         verifyRecentQueueDeletionReplenishment();
         verifyCollectionDeletionProtection();
         verifyFarmerIdentityRenameAndDeletion();
+        verifyAuthenticationAndSessions();
+        verifyFarmerLoginLifecycle();
         LedgerController controller = new LedgerController(store);
 
         expectSecurityException("unauthenticated farmer mutation",
                 () -> controller.addFarmer("F013", "Test Farmer", "9812345613", "Ilam", "2026-01-01"));
-        check(controller.authenticate("admin", "wrong", User.Role.ADMIN) == null, "invalid password");
-        check(controller.authenticate("admin", "admin123", User.Role.FARMER) == null, "invalid role");
-        User admin = controller.authenticate("admin", "admin123", User.Role.ADMIN);
+        User admin = controller.authenticateAdmin("admin", "admin123");
         check(admin != null && controller.isAuthenticated(admin), "admin login");
         check(controller.getFarmers().size() == 12, "admin can retrieve farmer list");
         check(controller.getCollectionRecords().size() == 56, "seed data contains 56 collection records");
@@ -83,10 +82,7 @@ public final class LedgerControllerTest {
         controller.logout();
         check(!controller.isAuthenticated(admin), "logout clears session");
 
-        check(controller.authenticate(null, "1234", User.Role.FARMER) == null, "null username");
-        check(controller.authenticate(" ", "1234", User.Role.FARMER) == null, "blank username");
-        check(controller.authenticate("F001", "", User.Role.FARMER) == null, "blank password");
-        User farmer = controller.authenticate("F001", "1234", User.Role.FARMER);
+        User farmer = controller.authenticateFarmer("F001");
         check(farmer != null && farmer.getRole() == User.Role.FARMER, "farmer login");
         Farmer ownProfile = controller.getFarmer("F001");
         check("F001".equals(ownProfile.getFarmerId()), "farmer can retrieve own profile");
@@ -246,18 +242,12 @@ public final class LedgerControllerTest {
     private static void verifyFarmerIdentityRenameAndDeletion() {
         DataStore store = new DataStore();
         store.setGrade(0, new TeaGrade("Premium", 90));
-        store.addUser(new User("admin", "admin123", User.Role.ADMIN, null));
         LedgerController controller = new LedgerController(store);
-        User admin = controller.authenticate("admin", "admin123", User.Role.ADMIN);
+        User admin = controller.authenticateAdmin("admin", "admin123");
         check(admin != null, "rename test administrator login");
 
         store.addFarmer(new Farmer("F021", "Rename Farmer", "9812345621", "Ilam", "2026-01-01"));
         controller.addFarmer("F001", "Existing Farmer", "9812345601", "Ilam", "2026-01-01");
-        User originalFarmerUser = new User("F021", "custom-password", User.Role.FARMER, "F021");
-        store.addUser(originalFarmerUser);
-        store.addUser(new User("secondary-login", "secondary-password", User.Role.FARMER, "F021"));
-        User reservedUser = new User("F030", "reserved-password", User.Role.ADMIN, null);
-        store.addUser(reservedUser);
 
         CollectionRecord originalCollection = controller.addCollection(
                 "F021", "Premium", 2.5, "2026-02-01");
@@ -265,16 +255,17 @@ public final class LedgerControllerTest {
         expectIllegalArgumentException("duplicate farmer ID rename", () ->
                 controller.updateFarmer("F021", "F001", "Rename Farmer", "9812345621",
                         "Ilam", "2026-01-01"));
-        expectIllegalArgumentException("reserved username rename", () ->
-                controller.updateFarmer("F021", "F030", "Rename Farmer", "9812345621",
+        expectIllegalArgumentException("reserved administrator ID rename", () ->
+                controller.updateFarmer("F021", "admin", "Rename Farmer", "9812345621",
                         "Ilam", "2026-01-01"));
+        check(!store.updateFarmer("F021", new Farmer("ADMIN", "Rename Farmer", "9812345621",
+                        "Ilam", "2026-01-01")),
+                "DataStore rejects reserved administrator ID rename by case");
         check("F021".equals(store.findFarmer("F021").getFarmerId()),
                 "invalid renames leave the farmer ID unchanged");
         check("F021".equals(store.getCollectionRecords().get(0).getFarmerId())
                         && "F021".equals(store.getPayments().get(0).getFarmerId()),
                 "invalid renames leave collection and payment references unchanged");
-        check(store.findUser("F021") == originalFarmerUser && store.findUser("F030") == reservedUser,
-                "invalid renames leave farmer and reserved accounts unchanged");
 
         controller.updateFarmer("F021", "F020", "Rename Farmer", "9812345621",
                 "Ilam", "2026-01-01");
@@ -295,17 +286,6 @@ public final class LedgerControllerTest {
                 "payment date remains unchanged after farmer rename");
         check(renamedPayment.getMethod().equals(originalPayment.getMethod()),
                 "payment method remains unchanged after farmer rename");
-        check(store.findUser("F021") == null && store.findUser("F020") != null,
-                "farmer login username follows the new ID");
-        User renamedUser = store.findUser("F020");
-        check(renamedUser.getRole() == User.Role.FARMER
-                        && "F020".equals(renamedUser.getLinkedFarmerId()),
-                "renamed login retains its role and updates its linked farmer ID");
-        check("F020".equals(store.findUser("secondary-login").getLinkedFarmerId()),
-                "farmer renaming updates linked farmer IDs on additional farmer accounts");
-        check(renamedUser.passwordMatches("custom-password")
-                        && !renamedUser.passwordMatches("1234"),
-                "farmer rename preserves the existing password hash");
         check(controller.isAuthenticated(admin), "renaming a farmer preserves the administrator session");
         for (int i = 1; i < store.getFarmers().size(); i++) {
             check(store.getFarmers().get(i - 1).getFarmerId()
@@ -314,13 +294,13 @@ public final class LedgerControllerTest {
         }
 
         check(!store.removeFarmer("F020"), "DataStore refuses deletion with collection or payment history");
-        check(store.findFarmer("F020") != null && store.findUser("F020") == renamedUser,
-                "DataStore blocked deletion leaves farmer and login intact");
+        check(store.findFarmer("F020") != null,
+                "DataStore blocked deletion leaves farmer intact");
         expectIllegalArgumentExceptionMessage("collection records",
                 () -> controller.deleteFarmer("F020"));
         check(store.findFarmer("F020") != null && store.getCollectionRecords().size() == 1
-                        && store.getPayments().size() == 1 && store.findUser("F020") == renamedUser,
-                "controller blocked deletion preserves farmer, login, and financial history");
+                        && store.getPayments().size() == 1,
+                "controller blocked deletion preserves farmer and financial history");
 
         controller.addFarmer("F022", "Payment History Farmer", "9812345622", "Ilam", "2026-01-01");
         Payment paymentOnlyHistory = new Payment("P900", "F022", 125, "2026-02-02", "Cash");
@@ -328,17 +308,136 @@ public final class LedgerControllerTest {
         check(!store.removeFarmer("F022"), "DataStore refuses deletion with payment history");
         expectIllegalArgumentExceptionMessage("payment records",
                 () -> controller.deleteFarmer("F022"));
-        check(store.findFarmer("F022") != null && store.findUser("F022") != null
+        check(store.findFarmer("F022") != null
                         && store.getPayments().stream().anyMatch(storedPayment ->
                                 storedPayment.getPaymentId().equals(paymentOnlyHistory.getPaymentId())
                                         && storedPayment.getFarmerId().equals(paymentOnlyHistory.getFarmerId())
                                         && storedPayment.getTotalAmount() == paymentOnlyHistory.getTotalAmount()),
-                "payment-history deletion block preserves farmer, login, and payment");
+                "payment-history deletion block preserves farmer and payment");
 
         controller.addFarmer("F023", "Safe Delete Farmer", "9812345623", "Ilam", "2026-01-01");
         controller.deleteFarmer("F023");
         check(store.findFarmer("F023") == null, "farmer without financial history can be deleted");
-        check(store.findUser("F023") == null, "safe farmer deletion removes the associated login");
+    }
+
+    private static void verifyAuthenticationAndSessions() {
+        DataStore store = new DataStore();
+        SeedData.load(store);
+        LedgerController controller = new LedgerController(store);
+
+        check(controller.authenticateAdmin(null, "admin123") == null, "null admin username rejected");
+        check(controller.authenticateAdmin("", "admin123") == null, "empty admin username rejected");
+        check(controller.authenticateAdmin(" ", "admin123") == null, "blank admin username rejected");
+        check(controller.authenticateAdmin("admin", null) == null, "null admin password rejected");
+        check(controller.authenticateAdmin("admin", "") == null, "empty admin password rejected");
+        check(controller.authenticateAdmin("wrong", "admin123") == null,
+                "incorrect admin username rejected");
+        check(controller.authenticateAdmin("admin", "wrong") == null,
+                "incorrect admin password rejected");
+        check(controller.authenticateAdmin("admin", " admin123 ") == null,
+                "admin password must match the demo constant exactly");
+
+        User admin = controller.authenticateAdmin(" admin ", "admin123");
+        check(admin != null && admin.getRole() == User.Role.ADMIN
+                        && "admin".equals(admin.getUsername()) && admin.getLinkedFarmerId() == null,
+                "correct admin login creates an administrator session");
+        check(controller.isAuthenticated(admin), "active admin session is authenticated");
+        User sameIdentityDifferentObject = new User("admin", User.Role.ADMIN, null);
+        check(!controller.isAuthenticated(sameIdentityDifferentObject),
+                "isAuthenticated requires the active session object itself");
+        check(!controller.isAuthenticated(null), "null session is not authenticated");
+
+        check(controller.authenticateFarmer(null) == null, "null farmer ID rejected");
+        check(controller.authenticateFarmer("") == null, "empty farmer ID rejected");
+        check(controller.authenticateFarmer("   ") == null, "blank farmer ID rejected");
+        check(controller.authenticateFarmer("F999") == null, "unknown farmer ID rejected");
+        check(!controller.isAuthenticated(admin), "failed farmer login clears previous admin session");
+
+        User farmer = controller.authenticateFarmer(" f001 ");
+        check(farmer != null && farmer.getRole() == User.Role.FARMER
+                        && "F001".equals(farmer.getUsername())
+                        && "F001".equals(farmer.getLinkedFarmerId()),
+                "farmer login trims input and uses the canonical stored ID");
+        check(controller.isAuthenticated(farmer), "valid farmer ID logs in without a password");
+        check(controller.getFarmer("F001") != null, "logged-in farmer can read own profile");
+
+        User secondFarmer = controller.authenticateFarmer("F002");
+        check(secondFarmer != null && controller.isAuthenticated(secondFarmer)
+                        && !controller.isAuthenticated(farmer),
+                "new farmer login replaces and isolates the previous session");
+
+        User newAdmin = controller.authenticateAdmin("admin", "admin123");
+        check(newAdmin != null && controller.isAuthenticated(newAdmin)
+                        && !controller.isAuthenticated(secondFarmer),
+                "admin login replaces farmer session");
+        check(newAdmin != admin, "each login creates a fresh active session object");
+
+        controller.logout();
+        check(!controller.isAuthenticated(newAdmin), "logout clears active session");
+        expectSecurityException("admin read after logout", controller::getFarmers);
+        expectSecurityException("farmer read after logout", () -> controller.getFarmer("F001"));
+
+        check(controller.authenticateAdmin("admin", "admin123") != null,
+                "admin can sign in again after logout");
+        check(controller.authenticateFarmer("F001") != null,
+                "farmer can sign in again after logout");
+        expectSecurityException("farmer cannot list farmers", controller::getFarmers);
+        expectSecurityException("farmer cannot update grades",
+                () -> controller.updateGradeRate("Premium", 100));
+        expectSecurityException("farmer cannot manage collections",
+                () -> controller.addCollection("F001", "Premium", 1, "2026-01-01"));
+        expectSecurityException("farmer cannot manage payments",
+                () -> controller.payFarmer("F001", "Cash"));
+        expectSecurityException("farmer cannot manage farmers",
+                () -> controller.addFarmer("F050", "Forbidden", "9812345650", "Ilam", "2026-01-01"));
+        controller.logout();
+    }
+
+    private static void verifyFarmerLoginLifecycle() {
+        DataStore store = new DataStore();
+        store.setGrade(0, new TeaGrade("Premium", 90));
+        LedgerController controller = new LedgerController(store);
+        check(controller.authenticateAdmin("admin", "admin123") != null,
+                "lifecycle test administrator login");
+
+        expectIllegalArgumentException("administrator ID is reserved for new farmers",
+                () -> controller.addFarmer("admin", "Reserved Farmer", "9812345601",
+                        "Ilam", "2026-01-01"));
+        expectIllegalArgumentException("administrator ID is reserved case-insensitively",
+                () -> store.addFarmer(new Farmer(" ADMIN ", "Reserved Farmer", "9812345601",
+                        "Ilam", "2026-01-01")));
+        check(store.findFarmer("admin") == null, "reserved administrator ID is not stored as a farmer");
+
+        controller.addFarmer("F030", "New Farmer", "9812345630", "Ilam", "2026-01-01");
+        controller.logout();
+        User addedFarmer = controller.authenticateFarmer("f030");
+        check(addedFarmer != null && "F030".equals(addedFarmer.getUsername())
+                        && "F030".equals(addedFarmer.getLinkedFarmerId()),
+                "newly added farmer can log in immediately with a normalized ID");
+        controller.logout();
+        check(controller.authenticateFarmer("F030") != null,
+                "newly added farmer can log in with the canonical ID");
+
+        controller.logout();
+        check(controller.authenticateAdmin("admin", "admin123") != null,
+                "administrator signs in to rename the farmer");
+        controller.updateFarmer("F030", "F031", "Renamed Farmer", "9812345631",
+                "Ilam", "2026-01-02");
+        controller.logout();
+        check(controller.authenticateFarmer("F030") == null,
+                "old farmer ID fails after rename");
+        User renamedFarmer = controller.authenticateFarmer("f031");
+        check(renamedFarmer != null && "F031".equals(renamedFarmer.getUsername())
+                        && "F031".equals(renamedFarmer.getLinkedFarmerId()),
+                "new farmer ID works after rename");
+
+        controller.logout();
+        check(controller.authenticateAdmin("admin", "admin123") != null,
+                "administrator signs in to delete the farmer");
+        controller.deleteFarmer("F031");
+        controller.logout();
+        check(controller.authenticateFarmer("F031") == null,
+                "deleted farmer cannot log in");
     }
 
     private static void verifyCollectionRecordInvariants(DataStore seededStore) {
@@ -458,7 +557,6 @@ public final class LedgerControllerTest {
         Payment submittedPayment = new Payment("P100", "F100", 180, "2026-01-03", "Cash");
         store.addFarmer(submittedFarmer);
         store.setGrade(0, submittedGrade);
-        store.addUser(new User("F100", "test-password", User.Role.FARMER, "F100"));
         store.addCollectionRecord(submittedRecord);
         store.addPayment(submittedPayment);
 
@@ -528,8 +626,6 @@ public final class LedgerControllerTest {
         store.addFarmer(secondFarmer);
         store.setGrade(0, new TeaGrade("Premium", 90));
         store.setGrade(1, new TeaGrade("Grade A", 75));
-        User admin = new User("reserve-me", "admin-password", User.Role.ADMIN, null);
-        store.addUser(admin);
 
         expectIllegalArgumentException("DataStore rejects a duplicate farmer ID",
                 () -> store.addFarmer(new Farmer("F301", "Duplicate", "9812345603",
@@ -537,56 +633,24 @@ public final class LedgerControllerTest {
         expectIllegalArgumentException("DataStore rejects a farmer ID duplicate with different case",
                 () -> store.addFarmer(new Farmer("f301", "Duplicate", "9812345603",
                         "Ilam", "2026-01-02")));
-        expectIllegalArgumentException("DataStore rejects a farmer ID reserved as a username",
-                () -> store.addFarmer(new Farmer("RESERVE-ME", "Reserved", "9812345604",
+        expectIllegalArgumentException("DataStore rejects the reserved administrator farmer ID",
+                () -> store.addFarmer(new Farmer("admin", "Reserved", "9812345604",
+                        "Ilam", "2026-01-02")));
+        expectIllegalArgumentException("DataStore rejects the reserved administrator ID by case",
+                () -> store.addFarmer(new Farmer("ADMIN", "Reserved", "9812345604",
                         "Ilam", "2026-01-02")));
         Farmer attemptedDuplicate = new Farmer("F302", "Changed Second Farmer", "9812345605",
                 "Changed Village", "2026-01-03");
         check(!store.updateFarmer("F301", attemptedDuplicate),
                 "DataStore rejects renaming a farmer to another existing ID");
-        Farmer attemptedReserved = new Farmer("reserve-me", "Changed First Farmer", "9812345606",
+        Farmer attemptedReserved = new Farmer("admin", "Changed First Farmer", "9812345606",
                 "Changed Village", "2026-01-03");
         check(!store.updateFarmer("F301", attemptedReserved),
-                "DataStore rejects renaming a farmer to a reserved username");
+                "DataStore rejects renaming a farmer to the reserved administrator ID");
         check(store.getFarmers().size() == 2
                         && "First Farmer".equals(store.findFarmer("F301").getFullName())
                         && "Second Farmer".equals(store.findFarmer("F302").getFullName()),
                 "failed farmer insertions and renames preserve original farmer data");
-
-        HashMap<String, User> usersBeforeCollisionAttempts = store.getUsers();
-        expectIllegalArgumentException("DataStore rejects an administrator username matching a farmer ID",
-                () -> store.addUser(new User("F301", "admin-secret", User.Role.ADMIN, null)));
-        expectIllegalArgumentException("DataStore rejects an administrator username matching a farmer ID by case",
-                () -> store.addUser(new User("f301", "admin-secret", User.Role.ADMIN, null)));
-        expectIllegalArgumentException("DataStore rejects a farmer username linked to a different farmer",
-                () -> store.addUser(new User("F301", "mislinked-secret", User.Role.FARMER, "F302")));
-        check(store.getUsers().equals(usersBeforeCollisionAttempts),
-                "rejected farmer ID username collisions do not modify the users map");
-
-        User primaryFarmerAccount = new User("f301", "farmer-secret", User.Role.FARMER, "F301");
-        store.addUser(primaryFarmerAccount);
-        check(store.findUser("F301") == primaryFarmerAccount,
-                "DataStore accepts a primary farmer account matching its farmer ID case-insensitively");
-        User secondaryFarmerAccount = new User(
-                "secondary-login", "secondary-password", User.Role.FARMER, "F301");
-        store.addUser(secondaryFarmerAccount);
-        check(store.findUser("secondary-login") == secondaryFarmerAccount,
-                "DataStore accepts a secondary farmer username linked to an existing farmer");
-
-        User originalFarmerAccount = store.findUser("f301");
-        HashMap<String, User> usersBeforeDuplicateAccounts = store.getUsers();
-        expectIllegalArgumentException("DataStore rejects a duplicate username",
-                () -> store.addUser(new User("F301", "replacement-secret", User.Role.FARMER, "F301")));
-        expectIllegalArgumentException("DataStore rejects a username duplicate with different case",
-                () -> store.addUser(new User("f301", "replacement-secret", User.Role.FARMER, "F301")));
-        expectIllegalArgumentException("DataStore rejects farmer user linked to a missing farmer",
-                () -> store.addUser(new User("ghost-user", "secret", User.Role.FARMER, "F999")));
-        check(store.getUsers().equals(usersBeforeDuplicateAccounts)
-                        && store.findUser("F301") == originalFarmerAccount
-                        && originalFarmerAccount.passwordMatches("farmer-secret")
-                        && !originalFarmerAccount.passwordMatches("replacement-secret")
-                        && store.findUser("RESERVE-ME") == admin,
-                "failed account additions preserve existing credentials and username lookup is case-insensitive");
 
         expectIllegalArgumentException("DataStore rejects duplicate grade names",
                 () -> store.setGrade(2, new TeaGrade("Premium", 100)));
@@ -794,13 +858,12 @@ public final class LedgerControllerTest {
         store.setGrade(0, new TeaGrade("Premium", 10));
         store.addFarmer(new Farmer("F401", "Payment Farmer", "9812345601",
                 "Ilam", "2026-01-01"));
-        store.addUser(new User("admin", "admin123", User.Role.ADMIN, null));
         return store;
     }
 
     private static LedgerController createAdminController(DataStore store) {
         LedgerController controller = new LedgerController(store);
-        check(controller.authenticate("admin", "admin123", User.Role.ADMIN) != null,
+        check(controller.authenticateAdmin("admin", "admin123") != null,
                 "payment transaction administrator login");
         return controller;
     }
@@ -873,9 +936,8 @@ public final class LedgerControllerTest {
     private static void verifyControlledMutations() {
         DataStore store = new DataStore();
         store.setGrade(0, new TeaGrade("Premium", 90));
-        store.addUser(new User("admin", "admin123", User.Role.ADMIN, null));
         LedgerController controller = new LedgerController(store);
-        check(controller.authenticate("admin", "admin123", User.Role.ADMIN) != null,
+        check(controller.authenticateAdmin("admin", "admin123") != null,
                 "controlled-mutation administrator login");
         controller.addFarmer("F101", "Mutation Farmer", "9812345601", "Ilam", "2026-01-01");
 
@@ -1012,9 +1074,8 @@ public final class LedgerControllerTest {
     private static void verifyCollectionDeletionProtection() {
         DataStore unpaidStore = new DataStore();
         unpaidStore.setGrade(0, new TeaGrade("Premium", 90));
-        unpaidStore.addUser(new User("admin", "admin123", User.Role.ADMIN, null));
         LedgerController unpaidController = new LedgerController(unpaidStore);
-        check(unpaidController.authenticate("admin", "admin123", User.Role.ADMIN) != null,
+        check(unpaidController.authenticateAdmin("admin", "admin123") != null,
                 "deletion test administrator login");
         unpaidController.addFarmer("F200", "Deletion Farmer", "9812345600", "Ilam", "2026-01-01");
         CollectionRecord unpaidRecord = null;
@@ -1044,9 +1105,8 @@ public final class LedgerControllerTest {
 
         DataStore paidControllerStore = new DataStore();
         paidControllerStore.setGrade(0, new TeaGrade("Premium", 90));
-        paidControllerStore.addUser(new User("admin", "admin123", User.Role.ADMIN, null));
         LedgerController paidController = new LedgerController(paidControllerStore);
-        check(paidController.authenticate("admin", "admin123", User.Role.ADMIN) != null,
+        check(paidController.authenticateAdmin("admin", "admin123") != null,
                 "paid deletion test administrator login");
         paidController.addFarmer("F201", "Paid Farmer", "9812345601", "Ilam", "2026-01-01");
         CollectionRecord paidRecord = paidController.addCollection(

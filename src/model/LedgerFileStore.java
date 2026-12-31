@@ -8,14 +8,14 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 
 public final class LedgerFileStore {
     private static final String FORMAT_NAME = "ILAM_TEA_LEDGER";
-    private static final String FORMAT_VERSION = "1";
+    private static final String FORMAT_VERSION = "2";
+    private static final String LEGACY_FORMAT_VERSION = "1";
     private static final int GRADE_COUNT = 4;
 
     private LedgerFileStore() { }
@@ -78,25 +78,6 @@ public final class LedgerFileStore {
             properties.setProperty(prefix + "method", payment.getMethod());
         }
 
-        List<User> users = new ArrayList<>(store.getUsers().values());
-        properties.setProperty("users.count", Integer.toString(users.size()));
-        for (int i = 0; i < users.size(); i++) {
-            User user = users.get(i);
-            String prefix = "user." + i + ".";
-            properties.setProperty(prefix + "username", user.getUsername());
-            properties.setProperty(prefix + "salt",
-                    Base64.getEncoder().encodeToString(user.copyPasswordSalt()));
-            properties.setProperty(prefix + "hash",
-                    Base64.getEncoder().encodeToString(user.copyPasswordHash()));
-            properties.setProperty(prefix + "role", user.getRole().name());
-            String linkedFarmerId = user.getLinkedFarmerId();
-            properties.setProperty(prefix + "linkedFarmerId.present",
-                    Boolean.toString(linkedFarmerId != null));
-            if (linkedFarmerId != null) {
-                properties.setProperty(prefix + "linkedFarmerId", linkedFarmerId);
-            }
-        }
-
         Path target = destination.toPath().toAbsolutePath();
         Path parent = target.getParent();
         if (parent == null) throw new IOException("Destination must have a parent directory.");
@@ -120,7 +101,29 @@ public final class LedgerFileStore {
         }
     }
 
+    /**
+     * Loads a version 1 or version 2 ledger without modifying the file.
+     * Version 1 user and credential properties are ignored because login
+     * credentials are no longer stored in the ledger.
+     */
     public static DataStore load(File source) throws IOException {
+        return readLedger(source).store;
+    }
+
+    /**
+     * Loads the ledger for application startup and immediately migrates a
+     * valid version 1 file to version 2 using the same atomic save path.
+     * A version 2 file is returned without being rewritten.
+     */
+    public static DataStore loadAndMigrate(File source) throws IOException {
+        LoadedLedger loaded = readLedger(source);
+        if (LEGACY_FORMAT_VERSION.equals(loaded.version)) {
+            save(loaded.store, source);
+        }
+        return loaded.store;
+    }
+
+    private static LoadedLedger readLedger(File source) throws IOException {
         if (source == null) throw new IOException("Source file is required.");
 
         Properties properties = new Properties();
@@ -135,9 +138,12 @@ public final class LedgerFileStore {
         if (!FORMAT_NAME.equals(required(properties, "format.name"))) {
             throw new IOException("Unsupported ledger file format.");
         }
-        if (!FORMAT_VERSION.equals(required(properties, "format.version"))) {
-            throw new IOException("Unsupported ledger format version: "
-                    + properties.getProperty("format.version"));
+        String version = required(properties, "format.version");
+        if (!FORMAT_VERSION.equals(version) && !LEGACY_FORMAT_VERSION.equals(version)) {
+            throw new IOException("Unsupported ledger format version: " + version);
+        }
+        if (FORMAT_VERSION.equals(version) && hasLegacyUserProperties(properties)) {
+            throw new IOException("Ledger format version 2 contains unexpected legacy user or credential properties.");
         }
 
         DataStore restored = new DataStore();
@@ -196,31 +202,39 @@ public final class LedgerFileStore {
                         required(properties, prefix + "date"),
                         required(properties, prefix + "method")));
             }
-
-            int userCount = readCount(properties, "users.count");
-            validateIndexedCount(properties, "user", userCount);
-            for (int i = 0; i < userCount; i++) {
-                String prefix = "user." + i + ".";
-                String linkedFarmerId = readBoolean(properties, prefix + "linkedFarmerId.present")
-                        ? required(properties, prefix + "linkedFarmerId") : null;
-                User.Role role;
-                try {
-                    role = User.Role.valueOf(required(properties, prefix + "role"));
-                } catch (IllegalArgumentException exception) {
-                    throw invalidValue(prefix + "role", properties.getProperty(prefix + "role"), exception);
-                }
-                restored.addUser(User.restore(
-                        required(properties, prefix + "username"),
-                        decodeBase64(properties, prefix + "salt"),
-                        decodeBase64(properties, prefix + "hash"),
-                        role,
-                        linkedFarmerId));
-            }
         } catch (IllegalArgumentException exception) {
             throw new IOException("Ledger data violates model validation rules: "
                     + exception.getMessage(), exception);
         }
-        return restored;
+        return new LoadedLedger(restored, version);
+    }
+
+    private static boolean hasLegacyUserProperties(Properties properties) {
+        for (String key : properties.stringPropertyNames()) {
+            String lowerKey = key.toLowerCase(Locale.ROOT);
+            if (lowerKey.equals("users.count")
+                    || lowerKey.startsWith("users.")
+                    || lowerKey.startsWith("user.")
+                    || lowerKey.contains("password")
+                    || lowerKey.contains("salt")
+                    || lowerKey.contains("hash")
+                    || lowerKey.equals("pin")
+                    || lowerKey.startsWith("pin.")
+                    || lowerKey.endsWith(".pin")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final class LoadedLedger {
+        private final DataStore store;
+        private final String version;
+
+        private LoadedLedger(DataStore store, String version) {
+            this.store = store;
+            this.version = version;
+        }
     }
 
     private static int readCount(Properties properties, String key) throws IOException {
@@ -250,15 +264,6 @@ public final class LedgerFileStore {
         if ("true".equals(value)) return true;
         if ("false".equals(value)) return false;
         throw invalidValue(key, value, new IllegalArgumentException("Expected true or false."));
-    }
-
-    private static byte[] decodeBase64(Properties properties, String key) throws IOException {
-        String value = required(properties, key);
-        try {
-            return Base64.getDecoder().decode(value);
-        } catch (IllegalArgumentException exception) {
-            throw invalidValue(key, value, exception);
-        }
     }
 
     private static void validateIndexedCount(Properties properties, String prefix, int count) throws IOException {

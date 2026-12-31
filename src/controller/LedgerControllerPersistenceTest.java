@@ -7,7 +7,6 @@ import model.LedgerFileStore;
 import model.Payment;
 import model.SeedData;
 import model.TeaGrade;
-import model.User;
 
 import java.io.File;
 import java.io.IOException;
@@ -56,7 +55,6 @@ public final class LedgerControllerPersistenceTest {
                     "copy preserves collection insertion order at " + i);
         }
         check(copy.getPayments().size() == original.getPayments().size(), "copy preserves payments");
-        check(copy.findUser("admin").passwordMatches("admin123"), "copy retains user authentication");
         check(copy.getRecentCollectionRecords().size() == 5, "copy reconstructs recent queue");
 
         DataStoreState originalState = stateOf(original);
@@ -109,11 +107,6 @@ public final class LedgerControllerPersistenceTest {
         check(original.getGrades()[0].getRatePerKg() == originalRate,
                 "candidate grade rate update leaves original unchanged");
         check(stateOf(original).equals(originalState), "candidate grade update leaves original unchanged");
-
-        copy.removeUser("F001");
-        check(copy.findUser("F001") == null, "candidate user is removed");
-        check(original.findUser("F001") != null, "candidate user removal leaves original unchanged");
-        check(stateOf(original).equals(originalState), "candidate user removal leaves original unchanged");
     }
 
     private static void verifyRecentQueueCopyRelationships() {
@@ -165,8 +158,8 @@ public final class LedgerControllerPersistenceTest {
         DataStore store = new DataStore();
         SeedData.load(store);
         LedgerController controller = new LedgerController(store, snapshot.toFile());
-        User admin = controller.authenticate("admin", "admin123", User.Role.ADMIN);
-        check(admin != null, "persistence test administrator authenticates");
+        check(controller.authenticateAdmin("admin", "admin123") != null,
+                "persistence test administrator authenticates");
 
         controller.updateGradeRate("Premium", 100);
         check(LedgerFileStore.load(snapshot.toFile()).getGrades()[0].getRatePerKg() == 100,
@@ -222,16 +215,15 @@ public final class LedgerControllerPersistenceTest {
         SeedData.load(store);
         store.addFarmer(new Farmer("F013", "Delete Failure Farmer", "9812345613",
                 "Ilam", "2026-01-01"));
-        store.addUser(new User("F013", "1234", User.Role.FARMER, "F013"));
         LedgerController controller = new LedgerController(store, invalidDestination);
-        controller.authenticate("admin", "admin123", User.Role.ADMIN);
+        controller.authenticateAdmin("admin", "admin123");
 
         int farmerCount = store.getFarmers().size();
         expectUnchecked(() -> controller.addFarmer(
                         "F014", "Failed Farmer", "9812345614", "Ilam", "2026-01-01"),
                 "failed farmer creation");
         check(store.getFarmers().size() == farmerCount
-                        && store.findFarmer("F014") == null && store.findUser("F014") == null,
+                        && store.findFarmer("F014") == null,
                 "failed farmer creation leaves active state unchanged");
 
         int recordCount = store.getCollectionRecords().size();
@@ -309,15 +301,11 @@ public final class LedgerControllerPersistenceTest {
         Farmer farmerBeforeDelete = store.findFarmer("F013");
         List<String> collectionRelationshipsBeforeDelete = collectionRelationships(store);
         List<String> paymentRelationshipsBeforeDelete = paymentRelationships(store);
-        List<UserRelationship> userRelationshipsBeforeDelete = userRelationships(store);
         expectUnchecked(() -> controller.deleteFarmer("F013"), "failed farmer deletion");
         check(farmerState(store.findFarmer("F013")).equals(farmerState(farmerBeforeDelete)),
                 "failed farmer deletion preserves farmer");
-        check(store.findUser("F013") != null,
-                "failed farmer deletion preserves farmer account");
         check(collectionRelationships(store).equals(collectionRelationshipsBeforeDelete)
-                        && paymentRelationships(store).equals(paymentRelationshipsBeforeDelete)
-                        && userRelationships(store).equals(userRelationshipsBeforeDelete),
+                        && paymentRelationships(store).equals(paymentRelationshipsBeforeDelete),
                 "failed farmer deletion preserves existing relationships");
 
         Files.deleteIfExists(blocker);
@@ -336,7 +324,7 @@ public final class LedgerControllerPersistenceTest {
         DataStore store = new DataStore();
         SeedData.load(store);
         LedgerController controller = new LedgerController(store);
-        controller.authenticate("admin", "admin123", User.Role.ADMIN);
+        controller.authenticateAdmin("admin", "admin123");
         controller.addFarmer("F013", "Memory Farmer", "9812345613", "Ilam", "2026-01-01");
         check(store.findFarmer("F013") != null,
                 "in-memory constructor remains backwards compatible");
@@ -366,8 +354,7 @@ public final class LedgerControllerPersistenceTest {
         return new DataStoreState(grades, store.getFarmers().stream().map(LedgerControllerPersistenceTest::farmerState)
                 .toList(), store.getCollectionRecords().stream()
                 .map(LedgerControllerPersistenceTest::collectionState).toList(),
-                paymentStates(store.getPayments()), userRelationships(store),
-                recentQueueStates(store));
+                paymentStates(store.getPayments()), recentQueueStates(store));
     }
 
     private static FarmerState farmerState(Farmer farmer) {
@@ -424,17 +411,9 @@ public final class LedgerControllerPersistenceTest {
                 .toList();
     }
 
-    private static List<UserRelationship> userRelationships(DataStore store) {
-        return store.getUsers().values().stream()
-                .map(user -> new UserRelationship(
-                        user.getUsername(), user.getRole(), user.getLinkedFarmerId()))
-                .sorted(java.util.Comparator.comparing(UserRelationship::username))
-                .toList();
-    }
-
     private record DataStoreState(List<GradeState> grades, List<FarmerState> farmers,
                                   List<CollectionState> records, List<PaymentState> payments,
-                                  List<UserRelationship> users, List<CollectionState> recentRecords) { }
+                                  List<CollectionState> recentRecords) { }
     private record GradeState(String gradeName, double ratePerKg) { }
     private record FarmerState(String farmerId, String fullName, String phone,
                                String villageWard, String joinedDate) { }
@@ -443,5 +422,4 @@ public final class LedgerControllerPersistenceTest {
     private record PaymentState(String paymentId, String farmerId, double totalAmount,
                                 String date, String method) { }
     private record CollectionStatus(String recordId, boolean paid) { }
-    private record UserRelationship(String username, User.Role role, String linkedFarmerId) { }
 }

@@ -43,7 +43,7 @@ public class Main {
             throw new IOException("Invalid ledger persistence path: " + persistenceFile, exception);
         }
 
-        if (Files.exists(path)) return LedgerFileStore.load(persistenceFile);
+        if (Files.exists(path)) return LedgerFileStore.loadAndMigrate(persistenceFile);
         if (!Files.notExists(path)) {
             throw new IOException("Unable to determine whether the ledger file exists: " + persistenceFile);
         }

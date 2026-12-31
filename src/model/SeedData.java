@@ -29,9 +29,7 @@ public final class SeedData {
         for (String[] row : farmers) {
             Farmer farmer = new Farmer(row[0], row[1], row[2], row[3], LocalDate.now().minusDays(90).toString());
             store.addFarmer(farmer);
-            store.addUser(new User(row[0], "1234", User.Role.FARMER, row[0]));
         }
-        store.addUser(new User("admin", "admin123", User.Role.ADMIN, null));
 
         TeaGrade[] grades = store.getGrades();
         ArrayList<CollectionRecord> seededRecords = new ArrayList<>();
